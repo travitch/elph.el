@@ -809,6 +809,12 @@ Return nil if MODE fails."
                          (bound-and-true-p markdown-code-lang-modes)))
                 (markdown-fontify-code-blocks-natively t))
             (delay-mode-hooks (funcall mode))
+            ;; Skip the user's mode hooks, but not the mode's own
+            ;; `:after-hook', which `delay-mode-hooks' also defers:
+            ;; `markdown-ts-view-mode' enables its markup hiding there.
+            (dolist (fun (prog1 (nreverse delayed-after-hook-functions)
+                           (setq delayed-after-hook-functions nil)))
+              (funcall fun))
             (font-lock-ensure)
             (elph-infoview-lean--visible-string)))
       (error nil))))

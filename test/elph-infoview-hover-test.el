@@ -158,9 +158,12 @@ Examples:
          (s (elph-infoview-lean-format-hover
              "```lean\ndef foo : Nat := 1\n```\nText.")))
     (should (equal (substring-no-properties s) "def foo : Nat := 1\nText."))
-    (should (eq (get-text-property 0 'face s) 'font-lock-keyword-face))
-    (should (eq (get-text-property (string-search "Nat" s) 'face s)
-                'font-lock-type-face))))
+    ;; The markdown mode may layer its own code block face over ELPH's.
+    (should (memq 'font-lock-keyword-face
+                  (ensure-list (get-text-property 0 'face s))))
+    (should (memq 'font-lock-type-face
+                  (ensure-list (get-text-property (string-search "Nat" s)
+                                                  'face s))))))
 
 (ert-deftest elph-infoview-hover-test-gfm ()
   "`gfm-view-mode' renders the markdown when available."
