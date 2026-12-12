@@ -41,7 +41,7 @@
 
 ;; `elph-mode' is a major mode for the Lean language.  It is based on
 ;; Emacs' built-in tree-sitter support and thus requires the Lean
-;; grammar `tree-sitter-lean' to be installed.  ELPH offers to install
+;; grammar `tree-sitter-lean-lazy' to be installed.  ELPH offers to install
 ;; it for you; see `elph-grammar-recipe'.  For more information, read
 ;; the manual:
 ;;
@@ -96,9 +96,17 @@
 
 ;;;; Grammar:
 
+(defconst elph-language 'lean-lazy
+  "The tree-sitter language of ELPH: the grammar `tree-sitter-lean-lazy'.
+
+Emacs looks for it in a library called `libtree-sitter-lean-lazy', which
+exports the function `tree_sitter_lean_lazy'.  It is not the grammar
+`tree-sitter-lean' of earlier versions of ELPH, whose language was
+`lean' and whose nodes were unrelated.")
+
 (defcustom elph-grammar-recipe
-  '(lean "https://github.com/travitch/tree-sitter-lean"
-         :commit "6bd772073ff62be9907f19d628dea29562be83cc")
+  '(lean-lazy "https://github.com/travitch/tree-sitter-lean-lazy"
+              :commit "f5ff94e3b3c7dbbd0d8efbf788dadb9add57e867")
   "Recipe for installing the Lean tree-sitter grammar.
 
 ELPH appends this to `treesit-language-source-alist', so an entry you
@@ -113,42 +121,37 @@ below.  See `treesit-language-source-alist' for the format."
 
 (defconst elph--grammar-probe
   (concat
-   ;; Declarations and their name fields.
-   "(declaration (theorem name: (identifier))) "
-   ;; Lean 4 module system, added in tree-sitter-lean 0.2.
-   "(moduleTk) (public_section) "
-   ;; Indentation-sensitive blocks, which rely on the external scanner.
-   "(where_decls) (do_block) (interpolation) "
-   ;; Generic tactic shapes, added in tree-sitter-lean 0.3, which
-   ;; replaced the enumerated tactic nodes and tokens.
-   "(tactic name: (identifier)) (tactic_alt) (tactic_focus) "
-   ;; Runs of postfix modifier letters, likewise folded into one node.
-   "(modifier_op) "
-   ;; Open-ended `#'-commands, which replaced the enumerated ones.
-   "(hash_cmd_name)")
+   ;; Declarations, their kinds and the fields of their headers.
+   "(declaration kind: \"theorem\" name: (identifier) type: (type) "
+   "value: (value)) "
+   ;; Blocks, which rely on the external scanner.
+   "(by (tactic)) (do (item)) (bindings (binding)) (fields (field)) "
+   "(bullet) (case) (if consequence: (branch)) "
+   ;; Commands whose heads the scanner recognizes.
+   "(in_command) (notation kind: \"syntax\") (header)")
   "Query exercising grammar features that ELPH's queries depend upon.
 
 Compiling it is a cheap way to tell a compatible grammar from an
 incompatible one, which otherwise manifests as font-lock and
 indentation quietly doing nothing.
 
-Every node and field named here is one that a past release of the
-grammar spelled differently.  Add to it whenever a renaming is found,
-since a probe that does not exercise a construct cannot report it.")
+Add to it whenever a release of the grammar renames a node or field
+that ELPH uses, since a probe that does not exercise a construct
+cannot report it.")
 
 (defun elph-grammar-ready-p ()
   "Return non-nil when a usable Lean tree-sitter grammar is installed.
 
 Offer to install the grammar per `elph-grammar-recipe' if it is missing,
 and warn if the installed grammar is too old for ELPH's queries."
-  (and (treesit-ensure-installed 'lean)
+  (and (treesit-ensure-installed elph-language)
        ;; `treesit-ready-p' also rejects buffers that are too large.
-       (treesit-ready-p 'lean)
-       (or (treesit-query-valid-p 'lean elph--grammar-probe)
+       (treesit-ready-p elph-language)
+       (or (treesit-query-valid-p elph-language elph--grammar-probe)
            (ignore
             (lwarn 'elph :warning "\
 The installed Lean tree-sitter grammar is incompatible with ELPH.  \
-Reinstall it with M-x treesit-install-language-grammar RET lean RET.")))))
+Reinstall it with M-x treesit-install-language-grammar RET lean-lazy RET.")))))
 
 ;;;; Syntax:
 
@@ -227,156 +230,136 @@ for `syntax-ppss', paragraph filling, `comment-dwim' and friends.")
 
 ;;;; Tokens:
 
-;; The following lists enumerate every anonymous token of the Lean
+;; The following lists enumerate the anonymous tokens of the Lean
 ;; tree-sitter grammar, partitioned by role.  They are kept exhaustive
 ;; on purpose: a token that belongs to no list is a token that never
 ;; gets fontified.  To regenerate them, partition the entries of
 ;; `src/node-types.json' whose `named' property is false.
+;;
+;; The grammar recognizes the structure of commands and of the terms
+;; that delimit others, but leaves the rest flat: every other symbol is
+;; an `operator' node, and every other word an `identifier', tactic
+;; names and Lean's other keywords included; see `elph--word-keywords'.
 
 (defconst elph--keywords
-  '("abbrev" "add_decl_doc" "alias" "assert_exists"
-    "assert_not_exists" "assert_not_imported" "at" "attribute" "axiom"
-    "behavior" "bif" "builtin_initialize" "by" "calc"
-    "check_assertions" "class" "coinductive_fixpoint" "constant"
-    "declare_syntax_cat" "decreasing_by" "def" "deriving" "do"
-    "elab_rules" "else" "end" "example" "exists" "export" "extends"
-    "for" "forall" "from" "fun" "generalizing" "grind_pattern" "have"
-    "haveI" "if" "imax" "import" "in" "inductive" "inductive_fixpoint"
-    "infix" "infixl" "infixr" "initialize"
-    "initialize_simps_projections" "instance" "lemma" "let" "letI"
-    "library_note" "local" "macro" "macro_rules" "match" "max"
-    "monotonicity" "mut" "name" "namespace" "noncomputable" "nonrec"
-    "notation" "only" "opaque" "open" "partial" "partial_fixpoint"
-    "postfix" "prefix" "priority" "private" "protected" "rec"
-    "recommended_spelling" "register_builtin_option"
-    "register_error_explanation" "register_option" "says" "scoped"
-    "section" "set_option" "show" "structural" "structure" "suffices"
-    "syntax" "termination_by" "termination_by?" "then" "theorem"
-    "to_dual_insert_cast" "to_dual_insert_cast_fun" "unif_hint"
-    "universe" "universes" "unsafe" "using" "variable" "where" "with")
+  '("abbrev" "attribute" "axiom" "builtin_initialize" "by" "case" "class"
+    "coinductive" "decreasing_by" "def" "deriving" "do" "elab"
+    "elab_rules" "else" "end" "example" "export" "extends" "fun" "have"
+    "if" "import" "in" "include" "inductive" "infix" "infixl" "infixr"
+    "initialize" "instance" "lemma" "let" "local" "macro" "macro_rules"
+    "match" "meta" "module" "mut" "mutual" "namespace" "next"
+    "noncomputable" "nonrec" "notation" "obtain" "omit" "opaque" "open"
+    "partial" "postfix" "prefix" "prelude" "private" "protected" "public"
+    "scoped" "section" "set_option" "show" "structure" "syntax"
+    "termination_by" "then" "theorem" "universe" "unsafe" "variable"
+    "where" "with")
   "Alphabetic keyword tokens of the Lean tree-sitter grammar.
 
 Tactic names are deliberately absent: the grammar does not enumerate
 Lean's tactic vocabulary, so `cases', `induction' and the rest arrive as
-the `name' field of a `tactic' node, not as keyword tokens.  The clause
-words they take — `at', `only', `says', `using' — are tokens and do
-appear here.
+the first `identifier' of a `tactic' node, not as keyword tokens.  Other
+keywords of Lean that the grammar does not know as such are in
+`elph--word-keywords'.
 
 The symbolic keywords are in `elph--binder-keywords'.")
 
+(defconst elph--word-keywords
+  '("at" "calc" "else" "exists" "for" "forall" "from" "generalizing"
+    "haveI" "letI" "only" "rec" "return" "says" "suffices" "then"
+    "unless" "using")
+  "Keywords of Lean that the grammar parses as identifiers.
+
+These are words that Lean reserves, so an identifier spelled like one
+of them is that keyword.  The grammar knows the structure of none of
+the constructs they belong to, such as `calc' and the clauses of
+tactics: `simp only [h] at h' using h'.")
+
 (defconst elph--binder-keywords
-  '("Π" "Σ" "Σ'" "λ" "∀" "∀ᵐ" "∃" "∃!" "∃ᵐ" "∏" "∏'" "∐" "∑" "∑'"
+  '("Π" "Σ" "Σ'" "∀" "∀ᵐ" "∃" "∃!" "∃ᵐ" "∏" "∏'" "∐" "∑" "∑'"
     "∫" "∫⁻" "⋀" "⋁" "⋂" "⋃" "⨁" "⨂" "⨅" "⨆" "⨍")
-  "Symbolic keyword tokens of the Lean tree-sitter grammar.
+  "Symbolic keywords of Lean, which the grammar parses as operators.
 
 These are binder heads such as `∀' and the big-operator notations,
 which Lean spells as prefix keywords rather than operators.  They are
-highlighted like keywords, but by a feature of their own,
-`binder-notation': the Lean server's semantic highlighting classifies
-only keywords that begin like an identifier (see `elph-semantic'), so
-these stay with tree-sitter.")
-
-(defconst elph--directives
-  '("#check" "#check_failure" "#eval" "#exit" "#print"
-    "#print_axioms" "#reduce" "#synth" "#version")
-  "Tokens of the Lean tree-sitter grammar that start a `#'-command.")
+highlighted like keywords, as is the token `λ', but by a feature of
+their own, `binder-notation': the Lean server's semantic highlighting
+classifies only keywords that begin like an identifier (see
+`elph-semantic'), so these stay with tree-sitter.")
 
 (defconst elph--operators
-  '("!" "!=" "#" "$" "%" "&" "&&" "&&&" "''" "*" "*..." "*...*" "*...<"
-    "*...=" "*>" "+" "++" "+ᵥ" ",*" ",+" ",?" "-" "->" "-ᵥ"
-    "...*" "...<" "...=" "/" "//" ":" "::" "::ᵣ" "::ₘ" ":=" "<" "<$>"
-    "<&&>" "<&>" "<*" "<*>" "<-" "<->" "<..." "<...*" "<...<" "<...="
-    "<;>" "<<" "<<<" "<=" "<|" "<|>" "<||>" "=" "=/=" "=<<" "==" "=>"
-    ">" ">=" ">>" ">>=" ">>>" "?" "@" "@&" "\\" "^" "^^" "^^^" "|>"
-    "||" "|||" "~" "~~~" "¬" "×" "×'" "×ˢ" "×ₗ" "†" "•" "⁺" "⁻¹" "⁻¹'"
-    "←" "↑" "→" "→*" "→+" "→+*" "→ᵃ" "→ₐ" "→ₑ" "→ₑ*" "→ₑ+" "→ₒ" "→ₗ"
-    "→ₙ*" "→ₙ+" "→ₙ+*" "↓" "↔" "↠" "↥" "↦" "↪" "↪*" "↪+" "↪+*" "↪o"
-    "↾" "⇐" "⇑" "⇒" "⇔" "⇨" "∂" "∆" "∈" "∈ˢ" "∉" "∗" "∘" "∘ₗ" "∙" "∣"
-    "∤" "∧" "∨" "∩" "∪" "≃" "≃*" "≃+" "≃+*" "≃ᵃ" "≃ᵤ" "≃ₐ" "≃ₒ" "≃ₗ"
-    "≃ₘ" "≅" "≈" "≉" "≌" "≍" "≠" "≡" "≢" "≤" "≥" "≪≫" "≫" "≺" "≼" "⊂"
-    "⊃" "⊆" "⊆ˢ" "⊇" "⊑" "⊒" "⊓" "⊔" "⊕" "⊕ₗ" "⊗" "⊗ₖ" "⊗ₛ" "⊗ₜ" "⊙"
-    "⊚" "⊛" "⊞" "⊠" "⊣" "⊨" "⊻" "⊼" "⋆" "⋖" "⋗" "⋙" "▸" "◁" "◫" "✝"
-    "⟶" "⟹" "⥤" "⨯" "⬝" "⬝ᵥ" "￢")
+  '(":=" "::" "=>" "←" "↦")
   "Operator tokens of the Lean tree-sitter grammar.
 
-The postfix modifier letters — `ᶜ' for complement, `ᵒᵖ' for an opposite
-category, and so on — are not tokens.  The grammar lexes a run of them
-as one `modifier_op' node, since Lean's own token table is what decides
-where such a run splits; see the `operator' font-lock feature.")
+These are only the operators that delimit what the grammar recognizes.
+The grammar lexes every other run of symbols, such as `+' or `<|>', as
+an `operator' node; see the `operator' font-lock feature.")
 
 (defconst elph--brackets
-  '("#[" "(" ")" ".{" "@[" "[" "]" "`" "``" "{" "{{" "}" "}}" "‹" "›"
-    "⌈" "⌉" "⌉₊" "⌊" "⌋" "⌋₊" "⟦" "⟧" "⟨" "⟩" "⟪" "⟫" "⦃" "⦄")
-  "Bracket tokens of the Lean tree-sitter grammar.
-
-The backticks open a name literal or a syntax quotation, which is what
-makes them brackets rather than operators.")
+  '("(" ")" ".{" "@[" "[" "]" "{" "}" "⟨" "⟩" "⦃" "⦄")
+  "Bracket tokens of the Lean tree-sitter grammar.")
 
 (defconst elph--delimiters
-  '("," "." "..." ";" "|")
-  "Delimiter tokens of the Lean tree-sitter grammar.")
+  '("," "." ":" ";" "|" "·" "•")
+  "Delimiter tokens of the Lean tree-sitter grammar.
+
+The dot and the bullets `·' and `•' are tokens only where they focus a
+goal; elsewhere, they are operators.")
 
 ;;;; Node types:
 
 (defconst elph--declaration-regexp
-  (rx bos (or "abbrev" "axiom" "constant" "def" "example" "inductive"
-              "instance" "opaque" "structure" "theorem")
+  (rx bos (or "binding" "declaration" "field" "inductive" "structure")
       eos)
   "Regular expression matching nodes that declare a Lean constant.
 
-These are the children of a `declaration' node; the `declaration' itself
-additionally carries attributes and modifiers.")
+These are top-level declarations, of which the field `kind' holds the
+keyword, as well as the local definitions of a `where' clause and the
+fields of a structure, which have a signature of their own.")
 
 (defconst elph--block-regexp
-  (rx bos (or "by" "do_block") eos)
-  "Regular expression matching indentation-delimited block nodes.")
+  (rx bos (or "alternative" "branch" "bullet" "by" "case" "decreasing_by"
+              "do" "initialize")
+      eos)
+  "Regular expression matching indentation-delimited block nodes.
 
-(defconst elph--wrapper-regexp
-  (rx bos (or "hash_cmd" "open" "set_option" "variable") eos)
-  "Regular expression matching commands that take another command as body.
-
-These are the `in' forms, as in `set_option … in' and `open … in', whose
-body is a command in its own right and stays in the column of the
-command that qualifies it:
-
-  set_option maxHeartbeats 1000000 in
-  theorem foo : True := trivial
-
-`variable … in' and `#guard_msgs … in' (any `hash_cmd') take a body the
-same way.")
+Their elements are their children: tactics, `do' items, or the body of
+an alternative.")
 
 (defconst elph--where-regexp
-  (rx bos (or "where_struct" "where_decls") eos)
-  "Regular expression matching `where'-clause nodes.")
+  (rx bos (or "bindings" "fields") eos)
+  "Regular expression matching the blocks of `where' clauses.
+
+That is, the fields of a structure and the local definitions of a
+declaration.")
 
 (defconst elph--bracket-node-regexp
-  (rx bos (or "abs" "anon_ctor" "anon_ctor_binder" "anon_subterm"
-              "array_lit" "attributes" "ceil_lit" "dbl_angle_lit"
-              "explicit_binder" "floor_lit" "implicit_binder"
-              "instance_binder" "interpolation" "list_lit" "norm_lit"
-              "paren" "quotation" "quotient_lit" "range_lit"
-              "set_builder" "strict_implicit_binder" "struct_lit"
-              "subscript" "subtype_lit" "tactic_paren" "tuple_binder")
+  (rx bos (or "absolute" "anonymous_constructor" "attributes" "braces"
+              "brackets" "explicit_binder" "implicit_binder"
+              "instance_binder" "paren" "strict_braces"
+              "strict_implicit_binder" "universe_parameters")
       eos)
   "Regular expression matching nodes delimited by a pair of brackets.")
 
-(defconst elph--continuation-regexp
-  (rx bos (or "app" "binary_op" "postfix_op" "range"
-              "tactic_combinator" "unary_op")
+(defconst elph--binder-regexp
+  (rx bos (or "explicit_binder" "implicit_binder" "instance_binder"
+              "strict_implicit_binder")
       eos)
-  "Regular expression matching nodes that may continue onto a new line.")
+  "Regular expression matching the binders of a signature.")
+
+(defconst elph--continuation-regexp
+  (rx bos (or "binders" "item" "patterns" "tactic" "type" "value") eos)
+  "Regular expression matching nodes that may continue onto a new line.
+
+The grammar parses terms as flat sequences of tokens, so the lines
+that continue one are the children of these nodes.")
 
 (defconst elph--closer-regexp
-  (rx bos (any "])}" "⌉" "⌋" "⟧" "⟩" "⟫" "⦄" "›") eos)
-  "Regular expression matching closing-bracket tokens.
-
-The two-character closers `}}', `⌉₊' and `⌋₊' are matched by their first
-character, which is all `node-is' ever looks at.")
+  (rx bos (any "])}" "⟩" "⦄") eos)
+  "Regular expression matching closing-bracket tokens.")
 
 (defconst elph--text-regexp
-  (rx bos (or "block_comment" "doc_comment" "interpolated_str"
-              "line_comment" "module_doc_comment" "raw_string"
-              "str_lit")
+  (rx bos (or "comment" "doc_comment" "embedded" "interpolated_string"
+              "module_doc" "raw_string" "string" "verso_doc")
       eos)
   "Regular expression matching nodes whose content is prose or text.")
 
@@ -384,66 +367,49 @@ character, which is all `node-is' ever looks at.")
 
 (defvar elph--font-lock-settings
   (treesit-font-lock-rules
-   :language 'lean
+   :language elph-language
    :feature 'comment
-   '([(line_comment) (block_comment)] @font-lock-comment-face
-     [(doc_comment) (module_doc_comment)] @font-lock-doc-face)
+   '((comment) @font-lock-comment-face
+     [(doc_comment) (module_doc) (verso_doc)] @font-lock-doc-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'definition
-   '(;; Declarations of functions, theorems and other constants.
-     (abbrev name: (identifier) @font-lock-function-name-face)
-     (alias_cmd name: (identifier) @font-lock-function-name-face)
-     (axiom name: (identifier) @font-lock-function-name-face)
-     (constant name: (identifier) @font-lock-function-name-face)
-     (def name: (identifier) @font-lock-function-name-face)
-     (instance name: (identifier) @font-lock-function-name-face)
-     (opaque name: (identifier) @font-lock-function-name-face)
-     (syntax_cmd name: (identifier) @font-lock-function-name-face)
-     (theorem name: (identifier) @font-lock-function-name-face)
-     (where_aux_def name: (identifier) @font-lock-function-name-face)
+   '(;; Declarations of functions, theorems and other constants, and
+     ;; the local definitions of their `where' clauses.
+     (declaration name: (identifier) @font-lock-function-name-face)
+     (binding name: (identifier) @font-lock-function-name-face)
 
      ;; Declarations of types and their constructors.
-     (ctor name: (identifier) @font-lock-type-face)
-     (ctor_alt name: (identifier) @font-lock-type-face)
-     (declare_syntax_cat_cmd name: (identifier) @font-lock-type-face)
+     (constructor name: (identifier) @font-lock-type-face)
      (inductive name: (identifier) @font-lock-type-face)
      (structure name: (identifier) @font-lock-type-face)
 
-     ;; Structure fields and their instantiations.
+     ;; Structure fields, also in binder form: `(x y : α)'.
      (field name: (identifier) @font-lock-property-name-face)
-     (struct_field name: (identifier) @font-lock-property-name-face)
+     (field [(explicit_binder name: (identifier) @font-lock-property-name-face)
+             (implicit_binder name: (identifier) @font-lock-property-name-face)
+             (instance_binder name: (identifier) @font-lock-property-name-face)
+             (strict_implicit_binder
+              name: (identifier) @font-lock-property-name-face)])
 
      ;; Namespaces, sections and modules.
-     (end name: (identifier) @font-lock-type-face)
-     (export namespace: (identifier) @font-lock-type-face)
-     (import name: (identifier) @font-lock-type-face)
-     (namespace name: (identifier) @font-lock-type-face)
-     (notation_decl_cmd namespace: (identifier) @font-lock-type-face)
-     (open namespace: (identifier) @font-lock-type-face)
-     (open scoped: (identifier) @font-lock-type-face)
-     (section name: (identifier) @font-lock-type-face)
+     (end (identifier) @font-lock-type-face)
+     (export (identifier) @font-lock-type-face)
+     (import (identifier) @font-lock-type-face)
+     (namespace (identifier) @font-lock-type-face)
+     (open (identifier) @font-lock-type-face)
+     (section (identifier) @font-lock-type-face)
 
      ;; Bindings of local variables, hypotheses and parameters.
-     (anon_ctor_binder (identifier) @font-lock-variable-name-face)
      (binders (identifier) @font-lock-variable-name-face)
-     (block_assign name: (identifier) @font-lock-variable-name-face)
-     (config_flag name: (identifier) @font-lock-variable-name-face)
-     (explicit_binder name: (identifier)
-                      @font-lock-variable-name-face)
-     (have name: (identifier) @font-lock-variable-name-face)
-     (implicit_binder name: (identifier)
-                      @font-lock-variable-name-face)
-     (instance_binder name: (identifier)
-                      @font-lock-variable-name-face)
-     (let name: (identifier) @font-lock-variable-name-face)
-     (register_cmd name: (identifier) @font-lock-variable-name-face)
-     (set_option name: (identifier) @font-lock-variable-name-face)
-     (strict_implicit_binder name: (identifier)
-                             @font-lock-variable-name-face)
-     (suffices name: (identifier) @font-lock-variable-name-face)
-     (tuple_binder (identifier) @font-lock-variable-name-face)
-     (universe name: (identifier) @font-lock-variable-name-face))
+     (explicit_binder name: (identifier) @font-lock-variable-name-face)
+     (implicit_binder name: (identifier) @font-lock-variable-name-face)
+     (instance_binder name: (identifier) @font-lock-variable-name-face)
+     (obtain patterns: (patterns (identifier) @font-lock-variable-name-face))
+     (set_option :anchor (identifier) @font-lock-variable-name-face)
+     (strict_implicit_binder
+      name: (identifier) @font-lock-variable-name-face)
+     (universe (identifier) @font-lock-variable-name-face))
 
    ;; The features `keyword', `preprocessor', `property' and `variable'
    ;; hold only what the Lean server's semantic highlighting classifies
@@ -452,143 +418,125 @@ character, which is all `node-is' ever looks at.")
    ;; in other features: `binder-notation', `warning', `attribute' and
    ;; `argument'.
 
-   :language 'lean
+   :language elph-language
    :feature 'keyword
    `([,@elph--keywords] @font-lock-keyword-face
+     (modifier) @font-lock-keyword-face
+     ((identifier) @font-lock-keyword-face
+      (:match ,(rx bos (regexp (regexp-opt elph--word-keywords)) eos)
+              @font-lock-keyword-face))
+     ;; Commands that the grammar does not know, such as user-defined
+     ;; ones, are an `identifier' followed by tokens.
+     (command name: (identifier) @font-lock-keyword-face))
 
-     ;; Keywords that the grammar wraps in a same-named rule.
-     [(all) (meta) (moduleTk) (mutual) (prelude) (public)]
-     @font-lock-keyword-face)
-
-   :language 'lean
+   :language elph-language
    :feature 'binder-notation
-   `([,@elph--binder-keywords] @font-lock-keyword-face)
+   `("λ" @font-lock-keyword-face
+     ((operator) @font-lock-keyword-face
+      (:match ,(rx bos (regexp (regexp-opt elph--binder-keywords)) eos)
+              @font-lock-keyword-face)))
 
-   :language 'lean
+   :language elph-language
    :feature 'warning
-   `(;; `sorry' and `admit' leave a hole in a proof.
-     (sorry) @font-lock-warning-face
-
-     ;; Escape hatches that abort or trace at run-time.  These are
-     ;; ordinary identifiers as far as the grammar is concerned.
+   `(;; `sorry' and `admit' leave a hole in a proof, and the rest abort
+     ;; or trace at run-time.  These are ordinary identifiers as far as
+     ;; the grammar is concerned.
      ((identifier) @font-lock-warning-face
-      (:match ,(rx bos (or "assert" "dbgTrace" "panic" "unreachable"))
+      (:match ,(rx bos (or (seq (or "admit" "sorry") eos)
+                           "assert" "dbgTrace" "panic" "unreachable"))
               @font-lock-warning-face)))
 
-   :language 'lean
+   :language elph-language
    :feature 'preprocessor
-   `([,@elph--directives] @font-lock-preprocessor-face
-     ;; Lean's `#'-command namespace is open, so the grammar matches any
-     ;; `#foo' as one `hash_cmd_name' token rather than enumerating them.
-     (hash_cmd_name) @font-lock-preprocessor-face)
+   ;; Lean's `#'-command namespace is open, so the grammar matches any
+   ;; `#foo' as one `hash_name' token rather than enumerating them.
+   '((hash_name) @font-lock-preprocessor-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'attribute
-   '((attributes name: (identifier) @font-lock-preprocessor-face)
-     (attribute_cmd name: (identifier) @font-lock-preprocessor-face))
+   '((attributes :anchor (identifier) @font-lock-preprocessor-face)
+     (attribute "[" :anchor (identifier) @font-lock-preprocessor-face))
 
-   :language 'lean
+   :language elph-language
    :feature 'string
-   '([(interpolated_str) (raw_string) (str_lit)]
+   '([(interpolated_string) (raw_string) (string)]
      @font-lock-string-face)
 
-   :language 'lean
-   :feature 'escape-sequence
-   ;; `:override' is required: the enclosing string literal has already
-   ;; been fontified by the `string' feature above.
-   :override t
-   '((escape_sequence) @font-lock-escape-face)
-
-   :language 'lean
-   :feature 'string-interpolation
-   :override t
-   '((interpolation ["{" "}"] @font-lock-misc-punctuation-face)
-     (interpolation (identifier) @font-lock-variable-use-face))
-
-   :language 'lean
+   :language elph-language
    :feature 'number
-   '([(num_lit) (scientific_lit)] @font-lock-number-face
-     (proj field: (num_lit) @font-lock-number-face))
+   '((number) @font-lock-number-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'constant
-   '([(bot_const) (char_lit) (empty_const) (false_const) (goal_const)
-      (name_lit) (top_const) (true_const)]
-     @font-lock-constant-face
-     (dot_ident name: (identifier) @font-lock-constant-face))
+   `([(char) (dot_identifier)] @font-lock-constant-face
+     ((identifier) @font-lock-constant-face
+      (:match ,(rx bos (or "true" "false" "True" "False") eos)
+              @font-lock-constant-face)))
 
-   :language 'lean
+   :language elph-language
    :feature 'builtin
-   '([(antiquot) (cdot) (hole) (named_hole) (rest_pat) (star)
-      (synth_hole)]
-     @font-lock-builtin-face)
+   '((hole) @font-lock-builtin-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'type
-   '([(prop_const) (sort_const) (type_const)] @font-lock-type-face
+   `(((identifier) @font-lock-type-face
+      (:match ,(rx bos (or "Prop" "Sort" "Type") eos)
+              @font-lock-type-face))
 
-     ;; Ascribed types of binders, fields and value declarations.  A
-     ;; theorem's "type" is a proposition rather than a type, so those
-     ;; are deliberately left out.
-     (abbrev type: (identifier) @font-lock-type-face)
-     (constant type: (identifier) @font-lock-type-face)
-     (ctor_alt type: (identifier) @font-lock-type-face)
-     (def type: (identifier) @font-lock-type-face)
-     (explicit_binder type: (identifier) @font-lock-type-face)
-     (field type: (identifier) @font-lock-type-face)
-     (implicit_binder type: (identifier) @font-lock-type-face)
-     (instance_binder type: (identifier) @font-lock-type-face)
-     (instance_binder type: (app fn: (identifier)
-                                 @font-lock-type-face))
-     (opaque type: (identifier) @font-lock-type-face)
-     (strict_implicit_binder type: (identifier)
-                             @font-lock-type-face)
+     ;; Ascribed types of binders, fields and value declarations, where
+     ;; they are a single name.  A theorem's "type" is a proposition
+     ;; rather than a type, so those are deliberately left out.
+     (declaration kind: ["abbrev" "def" "instance" "opaque"]
+                  type: (type :anchor (identifier) @font-lock-type-face
+                              :anchor))
+     (binding type: (type :anchor (identifier) @font-lock-type-face
+                          :anchor))
+     (constructor type: (type :anchor (identifier) @font-lock-type-face
+                              :anchor))
+     (field type: (type :anchor (identifier) @font-lock-type-face
+                        :anchor))
+     (explicit_binder type: (type :anchor (identifier) @font-lock-type-face
+                                  :anchor))
+     (implicit_binder type: (type :anchor (identifier) @font-lock-type-face
+                                  :anchor))
+     (strict_implicit_binder
+      type: (type :anchor (identifier) @font-lock-type-face :anchor))
+     ;; The class of an instance binder, applied or not: `[Monad m]'.
+     (instance_binder type: (type :anchor (identifier)
+                                  @font-lock-type-face))
 
      ;; Type classes named by `deriving' and universe levels.
-     (deriving_cmd class: (identifier) @font-lock-type-face)
-     (universe_app level: (identifier) @font-lock-type-face))
+     (deriving (identifier) @font-lock-type-face)
+     (universe_parameters (identifier) @font-lock-type-face))
 
-   :language 'lean
+   :language elph-language
    :feature 'function
-   '((app fn: (identifier) @font-lock-function-call-face)
-     (app fn: (proj field: (identifier)
-                    @font-lock-function-call-face))
-     (attribute_cmd target: (identifier)
-                    @font-lock-function-call-face)
-     (deriving_cmd target: (identifier) @font-lock-type-face)
-     (export only: (identifier) @font-lock-function-call-face)
-     (grind_pattern_cmd name: (identifier)
-                        @font-lock-function-call-face)
-     (open only: (identifier) @font-lock-function-call-face)
-     ;; Tactic heads: `simp', `omega', `exact?'.  The grammar does not
-     ;; enumerate them, so they arrive as a `name' field rather than as
-     ;; keyword tokens.
-     (tactic name: (identifier) @font-lock-function-call-face))
+   ;; Tactic heads: `simp', `omega', `exact?'.  The grammar does not
+   ;; enumerate them, so they arrive as the first `identifier' of a
+   ;; tactic rather than as keyword tokens.
+   '((tactic :anchor (identifier) @font-lock-function-call-face)
+     (attribute "]" (identifier) @font-lock-function-call-face))
 
-   :language 'lean
-   :feature 'property
-   '((proj field: (identifier) @font-lock-property-use-face))
-
-   :language 'lean
+   :language elph-language
    :feature 'argument
    ;; Named arguments, as in `f (x := 1)'.
-   '((paren arg_name: (identifier) @font-lock-property-use-face))
+   '((paren :anchor (identifier) @font-lock-property-use-face
+            :anchor ":="))
 
-   :language 'lean
+   :language elph-language
    :feature 'variable
    '((identifier) @font-lock-variable-use-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'operator
-   ;; `modifier_op' is a node rather than a token: see `elph--operators'.
    `([,@elph--operators] @font-lock-operator-face
-     (modifier_op) @font-lock-operator-face)
+     (operator) @font-lock-operator-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'bracket
    `([,@elph--brackets] @font-lock-bracket-face)
 
-   :language 'lean
+   :language elph-language
    :feature 'delimiter
    `([,@elph--delimiters] @font-lock-delimiter-face))
   "`treesit-font-lock-settings' for `elph-mode'.")
@@ -596,14 +544,15 @@ character, which is all `node-is' ever looks at.")
 (defvar elph-font-lock-feature-list
   '((comment definition markdown)
     (attribute binder-notation keyword preprocessor string warning)
-    (builtin constant escape-sequence number string-interpolation
-             type)
+    (builtin constant number type)
     (argument bracket delimiter function operator property variable))
   "`treesit-font-lock-feature-list' for `elph-mode'.
 
 With the default `treesit-font-lock-level' of 3, the features of the
 fourth list are disabled.  Enable or disable individual features with
-`treesit-font-lock-recompute-features'.
+`treesit-font-lock-recompute-features'.  The feature `property' has
+no rules of its own at present: the grammar lexes a projection such
+as `x.foo' as one identifier.
 
 Where the Lean server has elaborated the code, `elph-semantic' turns
 off some of these features in favour of the server's semantic
@@ -634,9 +583,7 @@ the feature `markdown' of `elph-font-lock-feature-list'."
   :group 'elph)
 
 (defconst elph-doc-comment-query
-  '([(doc_comment) (module_doc_comment)] @doc
-    ;; The grammar takes some `/-!' comments for block comments.
-    ((block_comment) @doc (:match "\\`/-[-!]" @doc)))
+  '([(doc_comment) (module_doc)] @doc)
   "Query capturing the doc comments of the Lean grammar.")
 
 (defun elph-doc-comment-text-ranges (node &optional _offset)
@@ -692,7 +639,7 @@ the first one included.  The ranges include the newlines.  This is a
   "Return the `treesit-range-settings' for the Markdown of doc comments."
   (treesit-range-rules
    :embed 'markdown
-   :host 'lean
+   :host elph-language
    :local t
    :range-fn #'elph-doc-comment-text-ranges
    elph-doc-comment-query
@@ -812,20 +759,50 @@ is significant, so guessing wrong changes what the code means."
   nil)
 
 (defun elph--indent-signature-p (node parent &rest _)
-  "Return non-nil if NODE continues the signature of declaration PARENT."
-  (and (equal (treesit-node-field-name node) "type")
-       (string-match-p elph--declaration-regexp
-                       (or (treesit-node-type parent) ""))))
+  "Return non-nil if NODE continues the signature of declaration PARENT.
+That is a binder, the `:' before the type, the type itself, or what a
+structure extends."
+  (and (string-match-p elph--declaration-regexp
+                       (or (treesit-node-type parent) ""))
+       (or (member (treesit-node-field-name node) '("type" "extends"))
+           (member (treesit-node-type node) '(":" "extends"))
+           (string-match-p elph--binder-regexp (treesit-node-type node)))))
 
-(defun elph--indent-wrapper-body-p (node parent &rest _)
-  "Return non-nil if NODE is the command qualified by an `in' form PARENT.
+(defconst elph--indent-prefix-regexp
+  (rx bos (or "attributes" "doc_comment" "modifier") eos)
+  "Regular expression matching nodes that may come before a declaration.")
 
-Only the `body' field counts.  The other children of such a command are
-its own arguments — the term of a `#'-command, the value of a
-`set_option' — and have no business in the qualifier's column."
-  (and (equal (treesit-node-field-name node) "body")
-       (string-match-p elph--wrapper-regexp
-                       (or (treesit-node-type parent) ""))))
+(defun elph--indent-prefix-p (node parent &rest _)
+  "Return non-nil if NODE follows only the prefix of PARENT.
+
+A command, declaration or field begins with its doc comment, attributes
+and modifiers, each of which may be on a line of its own, and those
+lines and the one that the command proper begins on all share a column:
+
+  /-- Doc. -/
+  @[simp]
+  private theorem foo : True := trivial"
+  (and node
+       (not (string-match-p elph--continuation-regexp
+                            (or (treesit-node-type parent) "")))
+       (treesit-node-prev-sibling node)
+       (let ((sibling (treesit-node-prev-sibling node))
+             (prefix t))
+         (while (and sibling prefix)
+           (setq prefix (string-match-p elph--indent-prefix-regexp
+                                        (treesit-node-type sibling))
+                 sibling (treesit-node-prev-sibling sibling)))
+         prefix)))
+
+(defun elph--indent-wrapper-body-p (_node parent &rest _)
+  "Return non-nil if PARENT is an `in' form, which qualifies a command.
+
+Such a command is a command in its own right and stays in the column of
+the command that qualifies it:
+
+  set_option maxHeartbeats 1000000 in
+  theorem foo : True := trivial"
+  (equal (treesit-node-type parent) "in_command"))
 
 (defun elph--indent-text-p (node parent bol &rest _)
   "Return non-nil if the line at BOL continues a comment or a string.
@@ -833,7 +810,7 @@ its own arguments — the term of a `#'-command, the value of a
 A line in the middle of a multi-line comment or string literal has no
 NODE of its own, since the enclosing token started earlier; in that case
 PARENT is the token itself."
-  (let ((node (or node parent (treesit-node-at bol 'lean))))
+  (let ((node (or node parent (treesit-node-at bol elph-language))))
     (and node
          (string-match-p elph--text-regexp (treesit-node-type node))
          (< (treesit-node-start node) bol))))
@@ -845,28 +822,32 @@ PARENT is the token itself."
     (looking-at-p "[[:blank:]]*$")))
 
 (defconst elph--indent-island-regexp
-  (rx bos (or "declaration" "module") eos)
+  (rx bos (or "alternative" "binding" "declaration" "field" "inductive"
+              "item" "module" "structure" "tactic")
+      eos)
   "Regular expression matching nodes that bound the search for a parse error.
 
-A `declaration' is parsed independently of what surrounds it, so an error
-outside one says nothing about the structure within it.  Treating these
-nodes as islands is what keeps a single unparsable construct from
-disabling indentation for a whole file; see `elph--indent-error-p'.")
+The grammar confines an error to the command, tactic or block item that
+it is in, so an error outside one of these says nothing about the
+structure within it.  Treating these nodes as islands is what keeps a
+single unparsable construct from disabling indentation for a whole
+file; see `elph--indent-error-p'.")
 
 (defun elph--indent-error-p (node parent bol &rest _)
   "Return non-nil if the line at BOL lies in a region the parser rejected.
 
-The Lean grammar covers the language approximately — `for' and `while'
-loops, for example, are not modeled at all — so stretches of perfectly
-valid Lean end up under an ERROR node.  There is no tree to reason about
-there, and a wrong guess would cascade down the rest of the buffer, so
-such lines are left exactly as their author wrote them.
+The Lean grammar covers the language approximately — notations and
+commands that it does not know may well confuse it — so stretches of
+perfectly valid Lean can end up under an ERROR node.  There is no tree
+to reason about there, and a wrong guess would cascade down the rest
+of the buffer, so such lines are left exactly as their author wrote
+them.
 
 Only errors that actually enclose the line count.  The search stops at
 the nearest node of `elph--indent-island-regexp', because tree-sitter
-recovers from an error by widening the node that contains it, often as
-far as the whole buffer: one unmodelled `for' loop in a 10000-line file
-otherwise leaves every line in it, declarations included, untouched."
+recovers from an error by widening the node that contains it: one
+misparsed tactic would otherwise leave every line around it
+untouched."
   (unless (elph--indent-blank-p node parent bol)
     (let ((node (or node parent))
           (error-node nil))
@@ -878,6 +859,56 @@ otherwise leaves every line in it, declarations included, untouched."
             (setq error-node node)
           (setq node (treesit-node-parent node))))
       error-node)))
+
+(defun elph--indent-split-p (node parent &rest _)
+  "Return non-nil if NODE is a top-level node that is not the first.
+
+The tree of a command (see `elph--command-nodes') has one command at
+its top level, unless the grammar split the command in several, as it
+does with one that it does not know: such a line is no command of its
+own, but neither does the tree tell how it continues the command."
+  (and node
+       (elph--indent-toplevel-p node parent)
+       (let ((sibling (treesit-node-prev-sibling node t))
+             (found nil))
+         (while (and sibling (not found))
+           (setq found (not (string-match-p elph--text-regexp
+                                            (treesit-node-type sibling)))
+                 sibling (treesit-node-prev-sibling sibling t)))
+         found)))
+
+(defun elph--indent-unknown-p (node parent &rest _)
+  "Return non-nil if the line of NODE is in a command that the grammar
+does not know, such as a user-defined one or an embedded language.
+Its structure is a mystery, so its lines are left as they are."
+  (let ((node (or node parent))
+        (found nil))
+    (while (and node (not found))
+      (setq found (member (treesit-node-type node) '("command" "embedded"))
+            node (treesit-node-parent node)))
+    found))
+
+(defun elph--indent-match-alternatives-p (node parent &rest _)
+  "Return non-nil if NODE is the alternatives of a `match' PARENT.
+Return `standalone' if the `match' is the first thing on its line,
+when the alternatives align with it:
+
+  match n with
+  | 0 => 1
+  | _ => 2
+
+Otherwise its alternatives may align with it as well as be indented
+past the line that it is on, and Lean code does both."
+  (and node
+       (equal (treesit-node-type node) "alternatives")
+       (equal (treesit-node-type parent) "match")
+       (if (elph--indent-standalone-p parent) 'standalone t)))
+
+(defun elph--indent-match-standalone-p (node parent &rest rest)
+  "Return non-nil if NODE is the alternatives of a `match' that begins a line.
+See `elph--indent-match-alternatives-p'."
+  (eq (apply #'elph--indent-match-alternatives-p node parent rest)
+      'standalone))
 
 (defun elph--indent-toplevel-p (_node parent &rest _)
   "Return non-nil if PARENT encloses the current line at the top level.
@@ -930,10 +961,10 @@ line instead, one step further if that line ends in an opening token."
       (current-column))))
 
 (defconst elph--statement-parent-regexp
-  (rx bos (or "app" "by" "calc" "declaration" "decreasing_by"
-              "do_block" "match" "match_alt" "module" "struct_lit"
-              "tactic" "tactic_alt" "tactic_focus" "tactic_paren"
-              "where_decls" "where_struct")
+  (rx bos (or "alternative" "alternatives" "bindings" "branch" "bullet"
+              "by" "case" "declaration" "decreasing_by" "do" "fields"
+              "in_command" "inductive" "initialize" "item" "module"
+              "structure" "tactic" "value")
       eos)
   "Regular expression matching nodes whose children can begin a statement.
 
@@ -943,15 +974,14 @@ construct begun on an earlier line, and so is a sound place to indent
 from; see `elph--indent-anchor'.
 
 The grammar does not enumerate Lean's tactic vocabulary, but it does
-model the shapes around a tactic, so a tactic block is a sequence of
-`tactic' nodes.  A `tactic' belongs here because its own arguments may
-include a nested block; `app' stays for the term-level case, even though
-its children are a function and its arguments in every other context.")
+model the blocks around a tactic, so a tactic block is a sequence of
+`tactic' nodes.  A `tactic', a `do' item and a `value' belong here
+because the terms in them are flat sequences of tokens, any of which
+may begin a line of its own and include a nested block.")
 
 (defconst elph--anchor-regexp
-  (rx bos (or "by" "calc" "decreasing_by" "do_block" "match" "match_alt"
-              "tactic_alt" "tactic_focus" "tactic_paren" "where_decls"
-              "where_struct")
+  (rx bos (or "alternative" "bindings" "branch" "bullet" "by" "case"
+              "decreasing_by" "do" "fields" "match")
       eos)
   "Regular expression matching nodes that set an indentation base.
 
@@ -968,10 +998,15 @@ blocks indent from their `|':
       f xs")
 
 (defun elph--indent-standalone-p (node)
-  "Return non-nil if NODE is the first thing on its line."
+  "Return non-nil if NODE is the first thing on its line.
+The bullet that focuses a goal does not count, so that the first
+tactic after it is the first thing on its line:
+
+  · simp at h
+    exact h"
   (save-excursion
     (goto-char (treesit-node-start node))
-    (looking-back (rx bol (* whitespace))
+    (looking-back (rx bol (* blank) (? (any "·•.") (+ blank)))
                   (line-beginning-position))))
 
 (defun elph--indent-anchor (_node parent &rest _)
@@ -1007,7 +1042,9 @@ part of the statement that `theorem' begins, and indents from there."
     (or anchor (point-min))))
 
 (defconst elph--sequence-regexp
-  (rx bos (or "by" "do_block" "tactic_focus" "tactic_paren") eos)
+  (rx bos (or "alternative" "alternatives" "bindings" "branch" "bullet"
+              "by" "case" "decreasing_by" "do" "fields" "initialize")
+      eos)
   "Regular expression matching nodes whose children form a block.
 
 Lean lays such a block out by its first element: every later element
@@ -1055,27 +1092,50 @@ around it instead; see `elph--indent-anchor':
 
 If the line begins with the `·' of a focused goal, the step counts from
 the tactic after it.  Where the parser could not make sense of what
-begins the line, trust the line.  REST is passed on."
+begins the line, trust the line, and likewise where that is a token
+of a term or an item that the grammar leaves flat, as it does with a
+`for' loop:
+
+  for x in xs do
+    IO.println x
+
+REST is passed on."
   (let* ((head (elph--indent-line-head (treesit-node-start parent)
                                        (treesit-node-parser parent))))
     (if (and head
              (or (equal (treesit-node-type head) "ERROR")
-                 (>= (treesit-node-end head) (treesit-node-end parent))))
+                 (>= (treesit-node-end head) (treesit-node-end parent))
+                 ;; Not a `type', since the line is then part of a
+                 ;; signature, which the block does not continue.
+                 (string-match-p (rx bos (or "item" "tactic" "value") eos)
+                                 (or (treesit-node-type
+                                      (treesit-node-parent head))
+                                     ""))))
         (save-excursion
           ;; Not the start of HEAD, which may be on an earlier line.
           (goto-char (treesit-node-start parent))
           (back-to-indentation)
-          (if (looking-at "[·.][[:blank:]]+")
+          (if (looking-at "[·•.][[:blank:]]+")
               (match-end 0)
             (point)))
       (apply #'elph--indent-anchor node parent rest))))
 
 (defun elph--indent-prev-element (node parent &rest _)
   "Return the element of block PARENT before NODE that begins a line, or nil.
-PARENT is a node of `elph--sequence-regexp'.  Comments do not count:
-they may sit in any column."
+PARENT is a node of `elph--sequence-regexp', or a pair of brackets,
+where the lines of a term wrapped within align with each other in
+whatever column its author chose for the first:
+
+  simp only [foo, bar,
+    baz, qux,
+    quux]
+
+Comments do not count: they may sit in any column."
   (when (and node parent
-             (string-match-p elph--sequence-regexp (treesit-node-type parent)))
+             (or (string-match-p elph--sequence-regexp
+                                 (treesit-node-type parent))
+                 (string-match-p elph--bracket-node-regexp
+                                 (treesit-node-type parent))))
     (let ((sibling (treesit-node-prev-sibling node t)))
       (while (and sibling
                   (or (string-match-p elph--text-regexp
@@ -1092,7 +1152,7 @@ they may sit in any column."
 ;; `n-p-gp' are not anchored, so each of them has to anchor itself.
 
 (defvar elph-indent-rules
-  `((lean
+  `((,elph-language
      ;; Prose is the author's to lay out, not ours.
      (elph--indent-text-p column-0 elph--indent-keep)
 
@@ -1113,7 +1173,9 @@ they may sit in any column."
      ;; `then' and `else' align with the `if' they belong to.
      ((node-is ,(rx bos (or "then" "else") eos)) parent-bol 0)
 
-     ;; Commands always start in column zero, error or no error.
+     ;; Commands always start in column zero, error or no error, but a
+     ;; command that the grammar split is a mystery.
+     (elph--indent-split-p column-0 elph--indent-keep)
      (elph--indent-toplevel-p column-0 0)
 
      ;; A command qualified by `set_option … in' or `open … in' keeps the
@@ -1121,39 +1183,45 @@ they may sit in any column."
      (elph--indent-wrapper-body-p parent-bol 0)
 
      ;; Below this point every rule reasons about the shape of the
-     ;; parse tree, so stop here if that shape is not to be trusted.
+     ;; parse tree, so stop here if that shape is not to be trusted, or
+     ;; if there is none.
      (elph--indent-damaged-p column-0 elph--indent-keep)
+     (elph--indent-unknown-p column-0 elph--indent-keep)
+
+     ;; Doc comments, attributes and modifiers sit on the declaration's
+     ;; own column, and so does the declaration after them.
+     (elph--indent-prefix-p parent-bol 0)
 
      ;; A `where' clause that opens its own line aligns with the
-     ;; declaration it closes over, not with the fields it introduces.
-     ((node-is ,elph--where-regexp) elph--indent-anchor 0)
+     ;; declaration it closes over.  A `deriving' clause may as well be
+     ;; indented, and Lean code does both.
+     ((node-is ,(rx bos "where" eos)) elph--indent-anchor 0)
+     ((node-is ,(rx bos "deriving" eos)) column-0 elph--indent-keep)
 
      ;; The `|' of a `match ... with', or of an `induction'/`cases'
-     ;; tactic, aligns with the keyword that introduces it, whereas the
-     ;; equations of a `def' are indented below it.  A tactic's
-     ;; alternatives are `tactic_alt' nodes under the `tactic' itself.
-     ((n-p-gp ,(rx bos (or "match_alt" "tactic_alt") eos)
-              ,(rx bos (or "match" "tactic") eos) nil)
+     ;; tactic, aligns with the line that introduces it, whereas the
+     ;; equations of a `def' are indented below it.  See
+     ;; `elph--indent-match-alternatives-p'.
+     (elph--indent-match-standalone-p parent-bol 0)
+     (elph--indent-match-alternatives-p column-0 elph--indent-keep)
+     ((n-p-gp ,(rx bos "alternative" eos) ,(rx bos "tactic" eos) nil)
       parent-bol 0)
-     ((n-p-gp nil ,(rx bos (or "match_alt" "tactic_alt") eos) nil)
-      parent-bol elph-indent-offset)
 
      ;; A block's later elements align with an earlier one on a line of
      ;; its own, which is where Lean requires them to be, wherever the
-     ;; block itself starts; see `elph--sequence-regexp'.
+     ;; block itself starts; see `elph--sequence-regexp'.  Likewise
+     ;; the lines of a term wrapped within brackets.
      (elph--indent-prev-element elph--indent-prev-element-start 0)
 
-     ;; The first element of a tactic block (`by') or monadic block
-     ;; (`do').  Both usually open at the end of a line, so anchor on
-     ;; that line or on the statement around it; see
-     ;; `elph--indent-block-anchor'.
+     ;; The first element of a block: a tactic block (`by'), a monadic
+     ;; block (`do'), the branch of an `if', the body of an alternative.
+     ;; These usually open at the end of a line, so anchor on that line
+     ;; or on the statement around it; see `elph--indent-block-anchor'.
      ((parent-is ,elph--block-regexp)
       elph--indent-block-anchor elph-indent-offset)
 
      ;; Binders and result types continue a declaration's signature.
      (elph--indent-signature-p
-      elph--indent-anchor elph-indent-signature-offset)
-     ((parent-is ,(rx bos "binders" eos))
       elph--indent-anchor elph-indent-signature-offset)
 
      ;; `where' clauses, i.e. structure fields and auxiliary
@@ -1161,12 +1229,9 @@ they may sit in any column."
      ((parent-is ,elph--where-regexp)
       elph--indent-anchor elph-indent-offset)
 
-     ;; Bodies, structure fields and constructors of a declaration.
+     ;; Bodies, clauses and constructors of a declaration.
      ((parent-is ,elph--declaration-regexp)
       elph--indent-anchor elph-indent-offset)
-
-     ;; Attributes and modifiers sit on the declaration's own column.
-     ((parent-is ,(rx bos "declaration" eos)) parent-bol 0)
 
      ;; Terms within a pair of brackets.
      ((parent-is ,elph--bracket-node-regexp)
@@ -1255,7 +1320,7 @@ There is one such parser per buffer, tagged `elph-indent' so that
 `treesit-parser-list' leaves it out and font-lock never sees it.  It
 only reparses when BOUNDS change, so indenting the lines of one command
 in turn parses that command once."
-  (let ((parser (treesit-parser-create 'lean nil nil 'elph-indent))
+  (let ((parser (treesit-parser-create elph-language nil nil 'elph-indent))
         (ranges (list bounds)))
     ;; Emacs does not keep included ranges up to date with edits, so
     ;; set them anew from the command's current extent.
@@ -1460,38 +1525,50 @@ indent even a line that `elph-indent-keep-checked' protects."
 ;;;; Navigation:
 
 (defconst elph--defun-regexp
-  (rx bos "declaration" eos)
+  (rx bos (or "declaration" "inductive" "structure") eos)
   "Regular expression matching nodes that `elph-mode' treats as defuns.
 
-The `declaration' node wraps the declaration proper together with its
-attributes, doc-modifiers and visibility markers, all of which belong to
-the defun.")
+These nodes span the declaration together with its doc comment,
+attributes and modifiers, all of which belong to the defun.")
 
 (defun elph--named-node-p (node)
   "Return non-nil if NODE is a named node.
 
-Many keyword tokens of the Lean grammar share their type name with the
-rule they introduce: both the `def' command and the literal `def' that
-opens it have node type \"def\".  Matching node types by regular
-expression alone therefore picks up bare keywords as well."
+Some keyword tokens of the Lean grammar share their type name with the
+rule they introduce: both the `namespace' command and the literal
+`namespace' that opens it have node type \"namespace\".  Matching node
+types by regular expression alone therefore picks up bare keywords as
+well."
   (treesit-node-check node 'named))
+
+(defun elph--declaration-kind (node)
+  "Return the keyword of the declaration NODE, such as \"theorem\", or nil."
+  (when-let* ((kind (treesit-node-child-by-field-name node "kind")))
+    (treesit-node-text kind t)))
+
+(defun elph--theorem-p (node)
+  "Return non-nil if NODE declares a theorem."
+  (member (elph--declaration-kind node) '("lemma" "theorem")))
+
+(defun elph--definition-p (node)
+  "Return non-nil if NODE declares a constant other than a theorem.
+That excludes examples, which declare nothing."
+  (not (member (elph--declaration-kind node) '("example" "lemma" "theorem"))))
 
 (defconst elph--imenu-settings
   `(("Namespace" ,(rx bos (or "namespace" "section") eos)
      elph--named-node-p nil)
     ("Type" ,(rx bos (or "inductive" "structure") eos)
-     elph--named-node-p nil)
-    ("Theorem" ,(rx bos "theorem" eos)
-     elph--named-node-p nil)
-    ("Definition"
-     ,(rx bos (or "abbrev" "axiom" "constant" "def" "instance"
-                  "opaque")
-          eos)
-     elph--named-node-p nil))
+     nil nil)
+    ("Theorem" ,(rx bos "declaration" eos)
+     elph--theorem-p nil)
+    ("Definition" ,(rx bos "declaration" eos)
+     elph--definition-p nil))
   "`treesit-simple-imenu-settings' for `elph-mode'.")
 
 (defconst elph--outline-regexp
-  (rx bos (or "declaration" "namespace" "section") eos)
+  (rx bos (or "declaration" "inductive" "namespace" "section" "structure")
+      eos)
   "Regular expression matching nodes that `elph-mode' outlines.")
 
 (defun elph-outline-p (node)
@@ -1502,32 +1579,26 @@ Return non-nil if NODE should become a heading of `outline-minor-mode'."
        (string-match-p elph--outline-regexp
                        (treesit-node-type node))))
 
-(defun elph--node-name (node field)
-  "Return the text of NODE's named FIELD child, or nil if it has none.
-
-Only named children are considered, because the grammar labels the colon
-of a type ascription with the same `type' field as the type itself."
-  (when-let* ((child (seq-find
-                      (lambda (child)
-                        (equal (treesit-node-field-name child) field))
-                      (treesit-node-children node t))))
-    (treesit-node-text child t)))
-
 (defun elph-defun-name (node)
   "`treesit-defun-name-function' for `elph-mode'.
 
 Return the name that NODE declares, as a string, or nil if it declares
 none."
-  (pcase (treesit-node-type node)
-    ;; Look inside the wrapper for the declaration proper, which the
-    ;; grammar always puts last.
-    ("declaration"
-     (elph-defun-name (treesit-node-child node -1 t)))
-    ("example" "example")
-    ;; An anonymous instance is identified by the class it inhabits.
-    ("instance" (or (elph--node-name node "name")
-                    (elph--node-name node "type")))
-    (_ (elph--node-name node "name"))))
+  (if-let* ((name (treesit-node-child-by-field-name node "name")))
+      (treesit-node-text name t)
+    (pcase (treesit-node-type node)
+      ;; The name of a namespace or section is its only child.
+      ((or "namespace" "section")
+       (when-let* ((name (treesit-node-child node 0 t)))
+         (treesit-node-text name t)))
+      ("declaration"
+       (pcase (elph--declaration-kind node)
+         ("example" "example")
+         ;; An anonymous instance is identified by the class it
+         ;; inhabits.
+         ("instance"
+          (when-let* ((type (treesit-node-child-by-field-name node "type")))
+            (string-trim (treesit-node-text type t)))))))))
 
 ;;;; Auxiliary Functions and Commands:
 
@@ -1799,7 +1870,7 @@ it stops.  ElDoc keeps showing everything else."
   (elph-flymake-configure)
   ;; Tree-sitter:
   (when (elph-grammar-ready-p)
-    (setq treesit-primary-parser (treesit-parser-create 'lean))
+    (setq treesit-primary-parser (treesit-parser-create elph-language))
     ;; Font-lock:
     (setq-local treesit-font-lock-settings
                 elph--font-lock-settings)
@@ -1817,7 +1888,7 @@ it stops.  ElDoc keeps showing everything else."
     ;; Everything but font-lock is about Lean, even within doc
     ;; comments: navigation, things, outlines and so on.
     (setq-local treesit-language-at-point-function
-                (lambda (_pos) 'lean))
+                (lambda (_pos) elph-language))
     ;; Indentation:
     (setq-local treesit-simple-indent-rules
                 elph-indent-rules)
@@ -1833,7 +1904,7 @@ it stops.  ElDoc keeps showing everything else."
     (setq-local treesit-defun-name-function
                 #'elph-defun-name)
     (setq-local treesit-thing-settings
-                `((lean
+                `((,elph-language
                    (list ,elph--bracket-node-regexp)
                    (text ,elph--text-regexp))
                   ;; Doc comments are text all along, even where a

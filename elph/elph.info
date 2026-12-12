@@ -27,8 +27,8 @@ that provide a good user experience.  Major features include:
      server connection
    • Syntax highlighting, indentation, and theorem folding based on a
      combination of a tree-sitter grammar for Lean
-     (https://github.com/travitch/tree-sitter-lean) and semantic tokens
-     from the language server
+     (https://github.com/travitch/tree-sitter-lean-lazy) and semantic
+     tokens from the language server
    • An input method for Lean's symbols using the built-in Quail system
    • An infoviewer to show goals and detailed type information, with
      structured goals and interactive navigation
@@ -282,9 +282,9 @@ built-in infrastructure to provide structured navigation.
      that a declaration that tree-sitter misparses does not keep the
      others from folding; until then, and without a server, the
      declarations are those that tree-sitter parses.  Set
-     ‘elph-fold-node-types’ and ‘elph-fold-keywords’ to fold other
-     declarations, such as definitions, too, or ‘elph-fold-hideshow’ to
-     ‘nil’ to fold bracketed terms instead.
+     ‘elph-fold-keywords’ to fold other declarations, such as
+     definitions, too, or ‘elph-fold-hideshow’ to ‘nil’ to fold
+     bracketed terms instead.
 
 
 File: elph.info,  Node: Indentation,  Next: Comments,  Prev: Navigation,  Up: Usage
@@ -311,10 +311,13 @@ complete view, to limit the impact of parse errors.
      expressions.  Each top-level command is parsed on its own for this,
      so that a construct the grammar misparses does not disturb the
      commands after it.  Where the grammar cannot make sense of a
-     construct — Lean's ‘for’ and ‘while’ loops, for example, are not
-     modeled by it — the affected lines are left exactly as you wrote
-     them, since Lean's indentation is significant and a wrong guess
-     would change what your code means.
+     construct — a parse error, or a command that it does not know, such
+     as a user-defined one — the affected lines are left exactly as you
+     wrote them, since Lean's indentation is significant and a wrong
+     guess would change what your code means.  The same goes for the few
+     layouts that Lean code writes in more than one way, such as the
+     alternatives of a ‘match’ that begins in the middle of a line, and
+     a ‘deriving’ clause.
    • For the same reason, where the Lean server has processed a command
      without error, ‘C-M-\’ and electric indentation leave its lines
      alone until you change them: Lean accepted their columns.  An
@@ -387,23 +390,30 @@ File: elph.info,  Node: Grammar,  Next: Highlighting,  Up: Configuration
 3.1 Grammar
 ===========
 
-ELPH needs the Lean tree-sitter grammar tree-sitter-lean
-(https://github.com/travitch/tree-sitter-lean).  The recipe to build it
-from source is the ‘elph-grammar-recipe’ option, which ELPH appends to
-‘treesit-language-source-alist’; an entry for ‘lean’ that you have added
-there yourself takes precedence.  The recipe pins a revision on purpose,
-because tree-sitter grammars rename and restructure nodes between
-releases, which would silently leave highlighting and indentation doing
-nothing.
+ELPH needs the Lean tree-sitter grammar tree-sitter-lean-lazy
+(https://github.com/travitch/tree-sitter-lean-lazy), whose tree-sitter
+language is ‘lean-lazy’.  It is built for error isolation: it recognizes
+the structure of commands, declarations and blocks, but leaves terms as
+flat sequences of tokens, so that a notation it does not know spoils as
+little as possible.  Earlier versions of ELPH used the grammar
+tree-sitter-lean (https://github.com/travitch/tree-sitter-lean), whose
+language was ‘lean’; ELPH no longer uses that one, which you may
+uninstall.  The recipe to build the grammar from source is the
+‘elph-grammar-recipe’ option, which ELPH appends to
+‘treesit-language-source-alist’; an entry for ‘lean-lazy’ that you have
+added there yourself takes precedence.  The recipe pins a revision on
+purpose, because tree-sitter grammars rename and restructure nodes
+between releases, which would silently leave highlighting and
+indentation doing nothing.
 
    ELPH offers to install the grammar when you first visit a Lean file.
 You can also install it yourself at any time with ‘M-x
-treesit-install-language-grammar RET lean RET’, and check an existing
-installation by evaluating ‘(treesit-ready-p 'lean)’.  Either way, Git
-and a C compiler need to be available, and the resulting shared library
-lands in ‘~/.emacs.d/tree-sitter/’.  The rest of ELPH — Unicode input,
-LSP, compilation — works without the grammar, so a Lean buffer stays
-usable if the installation fails.
+treesit-install-language-grammar RET lean-lazy RET’, and check an
+existing installation by evaluating ‘(treesit-ready-p 'lean-lazy)’.
+Either way, Git and a C compiler need to be available, and the resulting
+shared library lands in ‘~/.emacs.d/tree-sitter/’.  The rest of ELPH —
+Unicode input, LSP, compilation — works without the grammar, so a Lean
+buffer stays usable if the installation fails.
 
 
 File: elph.info,  Node: Highlighting,  Next: Semantic highlighting,  Prev: Grammar,  Up: Configuration
@@ -415,10 +425,9 @@ How much of the syntax is highlighted is governed by the Emacs-wide
 ‘treesit-font-lock-level’ option, which defaults to 3.  Level 1
 highlights comments and the names that declarations introduce, level 2
 adds keywords, commands like ‘#eval’ and strings, level 3 adds types,
-built-ins, constants, numbers, escape sequences and string
-interpolation, and level 4 adds operators, brackets, delimiters,
-function calls, field accesses and variable references.  Changing the
-option takes effect in existing buffers:
+built-ins, constants and numbers, and level 4 adds operators, brackets,
+delimiters, tactic names, named arguments and variable references.
+Changing the option takes effect in existing buffers:
 
      (setopt treesit-font-lock-level 4)
 
@@ -864,33 +873,33 @@ maintained by _Mekeor Melire_ (mekeor@posteo.de
 
 Tag Table:
 Node: Top192
-Node: Get Started2465
-Node: Usage3143
-Node: Info view (tactic state expected type messages and hover)3609
-Node: Elaboration progress8015
-Node: Changed dependent files8704
-Node: Unicode input9996
-Node: Navigation10968
-Node: Indentation12719
-Node: Comments14557
-Node: Loogle search14974
-Node: Configuration15665
-Node: Grammar16581
-Node: Highlighting17719
-Node: Markdown in doc comments18661
-Node: Semantic highlighting19839
-Node: Indentation (1)23301
-Node: Info view24566
-Node: Elaboration progress (1)29205
-Node: Restarting files30721
-Node: Input method32561
-Node: Installation34216
-Node: Installation from Sources35067
-Node: Manual Installation35266
-Node: Installation via package-vc36071
-Ref: Installation via package-vc-selected-packages36716
-Ref: Installation via use-package vc37573
-Node: License and Maintenance38214
+Node: Get Started2470
+Node: Usage3148
+Node: Info view (tactic state expected type messages and hover)3614
+Node: Elaboration progress8020
+Node: Changed dependent files8709
+Node: Unicode input10001
+Node: Navigation10973
+Node: Indentation12693
+Node: Comments14736
+Node: Loogle search15153
+Node: Configuration15844
+Node: Grammar16760
+Node: Highlighting18384
+Node: Markdown in doc comments19284
+Node: Semantic highlighting20462
+Node: Indentation (1)23924
+Node: Info view25189
+Node: Elaboration progress (1)29828
+Node: Restarting files31344
+Node: Input method33184
+Node: Installation34839
+Node: Installation from Sources35690
+Node: Manual Installation35889
+Node: Installation via package-vc36694
+Ref: Installation via package-vc-selected-packages37339
+Ref: Installation via use-package vc38196
+Node: License and Maintenance38837
 
 End Tag Table
 

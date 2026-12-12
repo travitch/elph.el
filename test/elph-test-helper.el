@@ -18,13 +18,16 @@
 (add-to-list 'load-path (expand-file-name "../elph" elph-test-directory))
 
 ;; Eask runs the tests with its own `user-emacs-directory', where
-;; `treesit' would not find the grammars that the user installed.
+;; `treesit' would not find the grammars that the user installed.  The
+;; environment variable ELPH_TEST_GRAMMAR_DIR names a directory to look
+;; in first, such as one with a build of the grammar under development.
 (with-eval-after-load 'treesit
-  (dolist (dir (list "~/.emacs.d/tree-sitter"
+  (dolist (dir (list (getenv "ELPH_TEST_GRAMMAR_DIR")
+                     "~/.emacs.d/tree-sitter"
                      (expand-file-name "emacs/tree-sitter"
                                        (or (getenv "XDG_CONFIG_HOME")
                                            "~/.config"))))
-    (when (file-directory-p dir)
+    (when (and dir (file-directory-p dir))
       (add-to-list 'treesit-extra-load-path (expand-file-name dir) t))))
 
 (require 'ert)

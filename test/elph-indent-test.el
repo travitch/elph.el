@@ -25,7 +25,7 @@
 Point is where the `@' in TEXT was; the `@' itself is deleted."
   (declare (indent 1) (debug t))
   `(progn
-     (skip-unless (treesit-ready-p 'lean t))
+     (skip-unless (treesit-ready-p elph-language t))
      (with-temp-buffer
        (let ((elph-prepare-eglot nil)
              (elph-prepare-infoview nil) (elph-input-method nil)
@@ -161,18 +161,8 @@ def filterAuxM (f : α → m Bool) : List α → List α → m (List α)
     filterAuxM f t (cond b (h :: acc) acc)
 "
     (search-forward "let b")
-    ;; The buffer's own tree gets the line wrong, by leaving it alone
-    ;; or by indenting it elsewhere.
-    (let* ((bol (save-excursion (back-to-indentation) (point)))
-           (node (treesit--indent-largest-node-at bol))
-           (parent (if node (treesit-node-parent node)
-                     (treesit-node-on bol bol))))
-      (pcase (treesit-simple-indent node parent bol)
-        (`(,anchor . ,(and offset (pred integerp)))
-         (should-not (= (+ (save-excursion (goto-char anchor)
-                                           (current-column))
-                           offset)
-                        4)))))
+    ;; The grammar confines the error to the first command anyway, but
+    ;; the indentation does not rely on that.
     (should (= (elph--indent-computed) 4))
     ;; The parser of the command is not one that font-lock sees.
     (should (equal (treesit-parser-list) (list treesit-primary-parser)))))
@@ -208,7 +198,7 @@ style already, and the one that ELPH computes for it."
   "The first element of a block indents from the line that opens it.
 Unless that line has ended before the block, as a wrapped signature
 does, when it indents from the statement around it."
-  (skip-unless (treesit-ready-p 'lean t))
+  (skip-unless (treesit-ready-p elph-language t))
   (dolist (text
            '(;; From a body line.
              "theorem t (h : a = b) : b = a :=

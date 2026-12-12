@@ -123,8 +123,8 @@ projections: ELPH's features `keyword', `preprocessor', `variable' and
   :group 'elph-semantic)
 
 (defcustom elph-semantic-lexical-features
-  '(binder-notation bracket comment delimiter escape-sequence markdown
-                    number operator string string-interpolation)
+  '(binder-notation bracket comment delimiter markdown number operator
+                    string)
   "Tree-sitter features that are about tokens rather than structure.
 They do not depend on how tree-sitter parses the code around them, so
 they stay within its parse errors; see `elph-semantic-treesit-policy'."
@@ -283,10 +283,12 @@ For tests and debugging.")
       (marker-position elph-semantic--covered)
     (save-restriction (widen) (point-min))))
 
+(defvar elph-language)
+
 (defun elph-semantic--root ()
   "Return the root node of the buffer's Lean parser, or nil."
   (and (treesit-parser-p treesit-primary-parser)
-       (eq (treesit-parser-language treesit-primary-parser) 'lean)
+       (eq (treesit-parser-language treesit-primary-parser) elph-language)
        (treesit-parser-root-node treesit-primary-parser)))
 
 (defun elph-semantic--command-start (pos)
@@ -710,8 +712,8 @@ KEEP is a predicate of features.  Settings that are disabled stay so."
       (setq elph-semantic--error-query
             (or (ignore-errors
                   (treesit-query-compile
-                   'lean '((ERROR) @error (MISSING) @missing) t))
-                (treesit-query-compile 'lean '((ERROR) @error) t)))))
+                   elph-language '((ERROR) @error (MISSING) @missing) t))
+                (treesit-query-compile elph-language '((ERROR) @error) t)))))
 
 (defun elph-semantic--error-node-spans (node)
   "Return the spans of the ERROR NODE, as a list of (BEG . END).
@@ -721,7 +723,8 @@ still parses the declarations within."
   (let ((pos (treesit-node-start node))
         (spans nil))
     (dolist (child (treesit-node-children node t))
-      (when (and (equal (treesit-node-type child) "declaration")
+      (when (and (member (treesit-node-type child)
+                         '("declaration" "inductive" "structure"))
                  (not (treesit-node-check child 'has-error)))
         (when (< pos (treesit-node-start child))
           (push (cons pos (treesit-node-start child)) spans))
@@ -767,7 +770,7 @@ merged.  A parse error is an ERROR node, see
   "Return the compiled query that captures doc comments."
   (or elph-semantic--doc-query
       (setq elph-semantic--doc-query
-            (treesit-query-compile 'lean elph-doc-comment-query t))))
+            (treesit-query-compile elph-language elph-doc-comment-query t))))
 
 (defun elph-semantic--doc-comments (beg end)
   "Return the doc comments between BEG and END, as a sorted list of nodes."

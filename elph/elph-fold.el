@@ -71,24 +71,17 @@
 (defcustom elph-fold-hideshow t
   "Whether `hs-minor-mode' folds the bodies of declarations in ELPH buffers.
 If non-nil, the blocks of `hs-minor-mode' are the bodies of the
-declarations of `elph-fold-node-types'.  If nil, they are brackets, as
+declarations of `elph-fold-keywords'.  If nil, they are brackets, as
 tree-sitter sets up by default.  Takes effect when `hs-minor-mode' is
 turned on."
   :type 'boolean
   :group 'elph-fold)
 
-(defcustom elph-fold-node-types '("theorem")
-  "Tree-sitter node types of the declarations whose bodies are folded.
-These are the types of the children of `declaration' nodes: the
-grammar parses both `theorem' and `lemma' as `theorem'.  Add \"def\"
-and \"example\" here, and to `elph-fold-keywords', to fold those too."
-  :type '(repeat string)
-  :group 'elph-fold)
-
 (defcustom elph-fold-keywords '("theorem" "lemma")
   "Keywords of the declarations whose bodies are folded.
-They are used where tree-sitter cannot parse a declaration, to tell
-its kind from its keyword.  They should match `elph-fold-node-types'."
+Add \"def\" and \"example\" here to fold those too.  The parse tree
+tells the keyword of a declaration, and where tree-sitter cannot parse
+one, the text does."
   :type '(repeat string)
   :group 'elph-fold)
 
@@ -124,6 +117,8 @@ Each is (BEG . END), two markers; END advances with insertions.")
 
 (defvar-local elph-fold--cache nil
   "(KEY SPANS SYMBOL-BLOCKS TREE-BLOCKS), see `elph-fold--state'.")
+
+(defvar elph-language)
 
 (defvar-local elph-fold--pruned-symbols nil
   "The `elph-fold--symbols' that the parsers were last pruned for.")
@@ -275,7 +270,7 @@ Make one if there is none."
     (unless overlay
       (setq overlay (make-overlay beg end nil nil nil))
       (overlay-put overlay 'elph-fold-parser
-                   (treesit-parser-create 'lean nil t 'elph-fold))
+                   (treesit-parser-create elph-language nil t 'elph-fold))
       (push overlay elph-fold--overlays))
     (move-overlay overlay beg end)
     (let ((parser (overlay-get overlay 'elph-fold-parser))
@@ -315,14 +310,20 @@ Make one if there is none."
 (defun elph-fold--primary-parser ()
   "Return the buffer's Lean parser, or nil."
   (and (treesit-parser-p treesit-primary-parser)
-       (eq (treesit-parser-language treesit-primary-parser) 'lean)
+       (eq (treesit-parser-language treesit-primary-parser) elph-language)
        treesit-primary-parser))
 
 (defun elph-fold--kind-node-p (node)
-  "Return non-nil if NODE is a declaration of `elph-fold-node-types'."
-  (and (treesit-node-check node 'named)
-       (member (treesit-node-type node) elph-fold-node-types)
-       (equal (treesit-node-type (treesit-node-parent node)) "declaration")))
+  "Return non-nil if NODE is a declaration of `elph-fold-keywords'."
+  (and (equal (treesit-node-type node) "declaration")
+       (when-let* ((kind (treesit-node-child-by-field-name node "kind")))
+         (member (treesit-node-text kind t) elph-fold-keywords))))
+
+(defun elph-fold--keyword-start (node)
+  "Return where the keyword of the declaration NODE starts.
+That is after its doc comment, attributes and modifiers."
+  (treesit-node-start (or (treesit-node-child-by-field-name node "kind")
+                          node)))
 
 (defun elph-fold--clean-p (node)
   "Return NODE if it parsed without error, nil otherwise."
@@ -330,15 +331,10 @@ Make one if there is none."
 
 (defun elph-fold--body-start (kind)
   "Return where the body of the declaration node KIND starts, or nil.
-That is the first child after the type, or else the `body' field."
-  (let* ((type (treesit-node-child-by-field-name kind "type"))
-         (after (and type
-                     (cl-find-if (lambda (child)
-                                   (>= (treesit-node-start child)
-                                       (treesit-node-end type)))
-                                 (treesit-node-children kind t))))
-         (body (or after (treesit-node-child-by-field-name kind "body"))))
-    (and body (treesit-node-start body))))
+That is its `value' field: the term after `:=', or the alternatives of
+a definition by pattern matching."
+  (when-let* ((body (treesit-node-child-by-field-name kind "value")))
+    (treesit-node-start body)))
 
 (defun elph-fold--hide-beg (body)
   "Return where to start hiding a body that starts at BODY.
@@ -410,15 +406,17 @@ such place."
 (defun elph-fold--symbol-block (span)
   "Return the block of the declaration of SPAN, (BEG . END), or nil.
 The declaration is parsed by its own parser; if that fails, it is
-examined lexically."
+examined lexically.  The parse fails if there is an error anywhere in
+it: the grammar may end the declaration node before an error in its
+body, which leaves it without one."
   (pcase-let* ((`(,beg . ,end) span)
                (root (treesit-parser-root-node (elph-fold--parser beg end)))
                (kind (treesit-search-subtree root #'elph-fold--kind-node-p
                                              nil nil 3)))
-    (if-let* ((clean (elph-fold--clean-p kind)))
-        (elph-fold--make-block (treesit-node-start clean)
+    (if-let* ((clean (and (elph-fold--clean-p root) kind)))
+        (elph-fold--make-block (elph-fold--keyword-start clean)
                                (elph-fold--body-start clean) end)
-      (when-let* ((start (if kind (treesit-node-start kind)
+      (when-let* ((start (if kind (elph-fold--keyword-start kind)
                            (elph-fold--lexical-keyword beg end))))
         (elph-fold--make-block start (elph-fold--lexical-body start end)
                                end)))))
@@ -427,7 +425,7 @@ examined lexically."
   "Return the block of KIND, a node of the buffer's tree, or nil.
 Only declarations that parsed without error have one."
   (when-let* ((clean (elph-fold--clean-p kind)))
-    (elph-fold--make-block (treesit-node-start clean)
+    (elph-fold--make-block (elph-fold--keyword-start clean)
                            (elph-fold--body-start clean)
                            (treesit-node-end clean))))
 
@@ -442,7 +440,7 @@ a node of the buffer's tree, to its block or nil.  They are made anew
 when the text or the symbols change; the parsers are pruned when the
 symbols do."
   (let ((key (list (buffer-chars-modified-tick) elph-fold--symbols
-                   elph-fold-node-types elph-fold-keywords)))
+                   elph-fold-keywords)))
     (unless (and elph-fold--cache
                  (cl-every #'eql key (car elph-fold--cache)))
       (let ((spans (vconcat (mapcar (lambda (span)
@@ -517,7 +515,7 @@ Declarations that start in a span of SPANS do not count."
         (let ((block (elph-fold--span-block span symbol-blocks)))
           (and block (= (car block) pos) block))
       (when-let* ((kind (elph-fold--tree-kind-at pos spans))
-                  ((= (treesit-node-start kind) pos)))
+                  ((= (elph-fold--keyword-start kind) pos)))
         (elph-fold--node-block kind tree-blocks)))))
 
 (defun elph-fold--block-around (pos)
@@ -550,14 +548,14 @@ Declarations that start in a span of SPANS do not count."
   (when-let* ((parser (elph-fold--primary-parser)))
     (let ((kinds (sort (cl-remove-if-not
                         (lambda (node)
-                          (let ((start (treesit-node-start node)))
+                          (let ((start (elph-fold--keyword-start node)))
                             (and (<= from start) (< start bound)
                                  (elph-fold--kind-node-p node)
                                  (not (elph-fold--span-at spans start)))))
                         (treesit-query-capture
-                         parser '((declaration (_) @kind)) from bound t))
-                       (lambda (a b) (< (treesit-node-start a)
-                                        (treesit-node-start b))))))
+                         parser '((declaration) @kind) from bound t))
+                       (lambda (a b) (< (elph-fold--keyword-start a)
+                                        (elph-fold--keyword-start b))))))
       (cl-some (lambda (kind) (elph-fold--node-block kind blocks)) kinds))))
 
 (defun elph-fold--next-block (from bound)

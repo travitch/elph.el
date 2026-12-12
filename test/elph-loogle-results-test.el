@@ -179,7 +179,7 @@ The current buffer is a fresh origin buffer, in fundamental mode."
   "Signatures are fontified in one parse, each as in its own."
   (skip-unless (and (require 'elph-eglot nil t)
                     (fboundp 'elph-eglot-eldoc-fontify)
-                    (treesit-ready-p 'lean t)))
+                    (treesit-ready-p elph-language t)))
   (let* ((types '("(n : ℕ) : ℕ" "{m n : ℕ} : m.succ ≤ n ↔ m < n"
                   "{α : Type u_1} [inst : Preorder α] (h : a < b) : a ≤ b"))
          (batch (elph-loogle-fontify-signatures types)))

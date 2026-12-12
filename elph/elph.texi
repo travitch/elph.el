@@ -31,7 +31,7 @@ Like Nael@comma{} the Emacs Lean Prover for Hypotheses (ELPH) is a major mode fo
 @item
 Eglot integration for proof actions and maintaining a language server connection
 @item
-Syntax highlighting@comma{} indentation@comma{} and theorem folding based on a combination of a @uref{https://github.com/travitch/tree-sitter-lean, tree-sitter grammar for Lean} and semantic tokens from the language server
+Syntax highlighting@comma{} indentation@comma{} and theorem folding based on a combination of a @uref{https://github.com/travitch/tree-sitter-lean-lazy, tree-sitter grammar for Lean} and semantic tokens from the language server
 @item
 An input method for Lean's symbols using the built-in Quail system
 @item
@@ -206,7 +206,7 @@ Elph uses the tree-sitter grammar and semantic tokens to configure emacs built-i
 @item
 @samp{M-x outline-minor-mode} folds and unfolds declarations@comma{} namespaces and sections.
 @item
-@samp{M-x hs-minor-mode} folds and unfolds the proofs of theorems@comma{} keeping their statements visible: @samp{C-c @@ C-c} (@code{hs-toggle-hiding}) toggles the proof at point@comma{} @samp{C-c @@ C-t} (@code{hs-hide-all}) hides all of them.  Once the Lean server has elaborated the whole file@comma{} its document symbols tell where each declaration begins and ends@comma{} so that a declaration that tree-sitter misparses does not keep the others from folding; until then@comma{} and without a server@comma{} the declarations are those that tree-sitter parses.  Set @code{elph-fold-node-types} and @code{elph-fold-keywords} to fold other declarations@comma{} such as definitions@comma{} too@comma{} or @code{elph-fold-hideshow} to @samp{nil} to fold bracketed terms instead.
+@samp{M-x hs-minor-mode} folds and unfolds the proofs of theorems@comma{} keeping their statements visible: @samp{C-c @@ C-c} (@code{hs-toggle-hiding}) toggles the proof at point@comma{} @samp{C-c @@ C-t} (@code{hs-hide-all}) hides all of them.  Once the Lean server has elaborated the whole file@comma{} its document symbols tell where each declaration begins and ends@comma{} so that a declaration that tree-sitter misparses does not keep the others from folding; until then@comma{} and without a server@comma{} the declarations are those that tree-sitter parses.  Set @code{elph-fold-keywords} to fold other declarations@comma{} such as definitions@comma{} too@comma{} or @code{elph-fold-hideshow} to @samp{nil} to fold bracketed terms instead.
 @end itemize
 
 @node Indentation
@@ -220,7 +220,7 @@ Elph combines a tree-sitter Lean grammar and semantic information from the Lean 
 @item
 Pressing @samp{TAB} again right away moves the line on to the next plausible column@comma{} from the deepest to column 0@comma{} and around again.  After the last line of a nested block@comma{} it is up to you which enclosing block the next line belongs to@comma{} and no parser can tell before you have written it.
 @item
-ELPH indents from the parse tree@comma{} not from a set of regular expressions.  Each top-level command is parsed on its own for this@comma{} so that a construct the grammar misparses does not disturb the commands after it.  Where the grammar cannot make sense of a construct — Lean's @code{for} and @code{while} loops@comma{} for example@comma{} are not modeled by it — the affected lines are left exactly as you wrote them@comma{} since Lean's indentation is significant and a wrong guess would change what your code means.
+ELPH indents from the parse tree@comma{} not from a set of regular expressions.  Each top-level command is parsed on its own for this@comma{} so that a construct the grammar misparses does not disturb the commands after it.  Where the grammar cannot make sense of a construct — a parse error@comma{} or a command that it does not know@comma{} such as a user-defined one — the affected lines are left exactly as you wrote them@comma{} since Lean's indentation is significant and a wrong guess would change what your code means.  The same goes for the few layouts that Lean code writes in more than one way@comma{} such as the alternatives of a @code{match} that begins in the middle of a line@comma{} and a @code{deriving} clause.
 @item
 For the same reason@comma{} where the Lean server has processed a command without error@comma{} @samp{C-M-\} and electric indentation leave its lines alone until you change them: Lean accepted their columns.  An explicit @samp{TAB} on a line still indents it.
 @end itemize
@@ -276,14 +276,14 @@ To automatically enable features (e.g. Eglot) when ELPH is started@comma{} custo
 @node Grammar
 @section Grammar
 
-ELPH needs the Lean tree-sitter grammar @uref{https://github.com/travitch/tree-sitter-lean, tree-sitter-lean}.  The recipe to build it from source is the @code{elph-grammar-recipe} option@comma{} which ELPH appends to @code{treesit-language-source-alist}; an entry for @code{lean} that you have added there yourself takes precedence.  The recipe pins a revision on purpose@comma{} because tree-sitter grammars rename and restructure nodes between releases@comma{} which would silently leave highlighting and indentation doing nothing.
+ELPH needs the Lean tree-sitter grammar @uref{https://github.com/travitch/tree-sitter-lean-lazy, tree-sitter-lean-lazy}@comma{} whose tree-sitter language is @code{lean-lazy}.  It is built for error isolation: it recognizes the structure of commands@comma{} declarations and blocks@comma{} but leaves terms as flat sequences of tokens@comma{} so that a notation it does not know spoils as little as possible.  Earlier versions of ELPH used the grammar @uref{https://github.com/travitch/tree-sitter-lean, tree-sitter-lean}@comma{} whose language was @code{lean}; ELPH no longer uses that one@comma{} which you may uninstall.  The recipe to build the grammar from source is the @code{elph-grammar-recipe} option@comma{} which ELPH appends to @code{treesit-language-source-alist}; an entry for @code{lean-lazy} that you have added there yourself takes precedence.  The recipe pins a revision on purpose@comma{} because tree-sitter grammars rename and restructure nodes between releases@comma{} which would silently leave highlighting and indentation doing nothing.
 
-ELPH offers to install the grammar when you first visit a Lean file.  You can also install it yourself at any time with @samp{M-x treesit-install-language-grammar RET lean RET}@comma{} and check an existing installation by evaluating @samp{(treesit-ready-p 'lean)}.  Either way@comma{} Git and a C compiler need to be available@comma{} and the resulting shared library lands in @samp{~/.emacs.d/tree-sitter/}.  The rest of ELPH — Unicode input@comma{} LSP@comma{} compilation — works without the grammar@comma{} so a Lean buffer stays usable if the installation fails.
+ELPH offers to install the grammar when you first visit a Lean file.  You can also install it yourself at any time with @samp{M-x treesit-install-language-grammar RET lean-lazy RET}@comma{} and check an existing installation by evaluating @samp{(treesit-ready-p 'lean-lazy)}.  Either way@comma{} Git and a C compiler need to be available@comma{} and the resulting shared library lands in @samp{~/.emacs.d/tree-sitter/}.  The rest of ELPH — Unicode input@comma{} LSP@comma{} compilation — works without the grammar@comma{} so a Lean buffer stays usable if the installation fails.
 
 @node Highlighting
 @section Highlighting
 
-How much of the syntax is highlighted is governed by the Emacs-wide @code{treesit-font-lock-level} option@comma{} which defaults to 3.  Level 1 highlights comments and the names that declarations introduce@comma{} level 2 adds keywords@comma{} commands like @samp{#eval} and strings@comma{} level 3 adds types@comma{} built-ins@comma{} constants@comma{} numbers@comma{} escape sequences and string interpolation@comma{} and level 4 adds operators@comma{} brackets@comma{} delimiters@comma{} function calls@comma{} field accesses and variable references.  Changing the option takes effect in existing buffers:
+How much of the syntax is highlighted is governed by the Emacs-wide @code{treesit-font-lock-level} option@comma{} which defaults to 3.  Level 1 highlights comments and the names that declarations introduce@comma{} level 2 adds keywords@comma{} commands like @samp{#eval} and strings@comma{} level 3 adds types@comma{} built-ins@comma{} constants and numbers@comma{} and level 4 adds operators@comma{} brackets@comma{} delimiters@comma{} tactic names@comma{} named arguments and variable references.  Changing the option takes effect in existing buffers:
 
 @lisp
 (setopt treesit-font-lock-level 4)

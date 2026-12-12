@@ -763,7 +763,7 @@ That is `elph-mode', unless the Lean grammar is not installed, in
 which case the markdown mode's own choice is left alone."
   (and (fboundp 'elph-mode)
        (treesit-available-p)
-       (treesit-ready-p 'lean t)
+       (treesit-ready-p elph-language t)
        'elph-mode))
 
 (defvar markdown-ts-code-block-modes)

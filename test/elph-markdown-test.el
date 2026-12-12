@@ -23,7 +23,7 @@
 Skip unless the Lean grammar is installed."
   (declare (indent 1) (debug t))
   `(progn
-     (skip-unless (treesit-ready-p 'lean t))
+     (skip-unless (treesit-ready-p elph-language t))
      (with-temp-buffer
        (let ((elph-prepare-eglot nil)
              (elph-prepare-infoview nil) (elph-input-method nil)
@@ -118,10 +118,10 @@ Skip unless the Lean grammar is installed."
     (should (equal (elph-markdown-test-faces "doc")
                    '(font-lock-comment-face)))
     ;; Lean everywhere, as far as anything but font-lock is concerned.
-    (should (eq (treesit-language-at (point-min)) 'lean))
+    (should (eq (treesit-language-at (point-min)) elph-language))
     (goto-char (point-min))
     (search-forward "emph")
-    (should (equal (treesit-node-type (treesit-node-at (point) 'lean))
+    (should (equal (treesit-node-type (treesit-node-at (point) elph-language))
                    "doc_comment"))
     ;; Text, even to those who ask the Markdown parsers.
     (should (treesit-node-match-p (treesit-node-at (point)) 'text t))

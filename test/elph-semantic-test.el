@@ -199,7 +199,7 @@ key of `elph-semantic-test-types'; they are sorted."
 Skip unless the Lean grammar is installed."
   (declare (indent 1) (debug t))
   `(progn
-     (skip-unless (treesit-ready-p 'lean t))
+     (skip-unless (treesit-ready-p elph-language t))
      (elph-rpc-test-with-source
        (let ((elph-rpc-test-capabilities
               (list :semanticTokensProvider
@@ -224,9 +224,9 @@ Skip unless the Lean grammar is installed."
 
 (defun elph-semantic-test-lexical ()
   "Return the lexical features enabled at level 3, sorted."
-  (append '(binder-notation comment escape-sequence)
+  (append '(binder-notation comment)
           (and (elph--doc-comment-markdown-p) '(markdown))
-          '(number string string-interpolation)))
+          '(number string)))
 
 (ert-deftest elph-semantic-test-settings ()
   "The settings for covered text follow `elph-semantic-treesit-policy'."
@@ -578,39 +578,38 @@ Skip unless the Lean grammar is installed."
   "Within a parse error, only lexical tree-sitter features stay."
   (elph-semantic-test-with-elph
       (concat "def c (o : Option Nat) : IO Unit := do\n"
-              "  if let some x := o then\n"
-              "    IO.println s!\"{x}\"\n"
-              "  try\n"
-              "    throw (IO.userError \"e\")\n"
-              "  catch e =>\n"
-              "    IO.println s!\"{e}\"\n"
+              "  let w := o.getD 0\n"
+              "  IO.println (\"e\" w\n"
               "\n"
-              "def d := if let some y := none then 1 else 2\n")
+              "def d := fun some y => 1\n")
     (let ((d (save-excursion (goto-char (point-min))
                              (search-forward "def d") (match-beginning 0))))
       (should (elph-semantic-error-spans (point-min) d))
       (font-lock-ensure)
-      ;; Tree-sitter takes the constructor for a binder.
+      ;; Tree-sitter tells the binder of the `let'.
       (should (elph-semantic-test-has-face-p 'font-lock-variable-name-face
-                                             "some"))
+                                             "w"))
       (elph-semantic-mode 1)
       (elph-semantic-test-wait)
       (elph-semantic--apply
-       (elph-semantic-test-data '((0 0 3 keyword) (1 2 2 keyword)
-                                  (1 5 3 keyword) (1 14 1 variable)))
+       (elph-semantic-test-data '((0 0 3 keyword) (1 2 3 keyword)
+                                  (1 6 1 variable)))
        d)
       (font-lock-ensure)
       ;; Within the error, the definitions of tree-sitter are gone,
       ;; lexical faces stay.
-      (should-not (elph-semantic-test-face-at "some"))
       (should-not (elph-semantic-test-has-face-p 'font-lock-variable-name-face
-                                                 "o"))
+                                                 "w"))
+      (should (eq (elph-semantic-test-face-at "w") 'font-lock-variable-use-face))
       (should (elph-semantic-test-has-face-p 'font-lock-string-face "\"e\""))
-      (should (eq (elph-semantic-test-face-at "if") 'font-lock-keyword-face))
-      (should (eq (elph-semantic-test-face-at "x") 'font-lock-variable-use-face))
+      (should (eq (elph-semantic-test-face-at "let") 'font-lock-keyword-face))
+      ;; The error is confined to the body: the signature before it is
+      ;; as usual.
+      (should (elph-semantic-test-has-face-p 'font-lock-variable-name-face
+                                             "o"))
       ;; After the frontier, tree-sitter as usual.
       (should (elph-semantic-test-has-face-p 'font-lock-variable-name-face
-                                             "some" 2)))))
+                                             "some")))))
 
 (ert-deftest elph-semantic-test-fontify-without-mode ()
   "Without the mode, `elph-mode' fontifies as tree-sitter does."

@@ -68,9 +68,9 @@ is made of."
     ;; Query the grammar quietly: unlike `elph-grammar-ready-p', this
     ;; neither offers to install it nor warns about it, which would be
     ;; inappropriate in an ElDoc callback.
-    (when (treesit-ready-p 'lean t)
+    (when (treesit-ready-p elph-language t)
       (setq-local treesit-primary-parser
-                  (treesit-parser-create 'lean))
+                  (treesit-parser-create elph-language))
       ;; Copy the settings because the recomputation below writes the
       ;; enablement of each feature into them, while `elph-mode'
       ;; buffers share those of `elph--font-lock-settings'.

@@ -12,7 +12,7 @@ WARNING: This repository is a fork of Mekeor Melire's [[https://codeberg.org/mek
 Like Nael, the Emacs Lean Prover for Hypotheses (ELPH) is a major mode for editing [[https://lean-lang.org][Lean]] programs.  It integrates as much as possible with the Emacs core, while supporting extensions that provide a good user experience.  Major features include:
 
 - Eglot integration for proof actions and maintaining a language server connection
-- Syntax highlighting, indentation, and theorem folding based on a combination of a [[https://github.com/travitch/tree-sitter-lean][tree-sitter grammar for Lean]] and semantic tokens from the language server
+- Syntax highlighting, indentation, and theorem folding based on a combination of a [[https://github.com/travitch/tree-sitter-lean-lazy][tree-sitter grammar for Lean]] and semantic tokens from the language server
 - An input method for Lean's symbols using the built-in Quail system
 - An infoviewer to show goals and detailed type information, with structured goals and interactive navigation
 - Visualization of elaboration progress (using the Lean LSP RPC extensions)
@@ -82,7 +82,7 @@ Elph uses the tree-sitter grammar and semantic tokens to configure emacs built-i
 - =M-a= (~backward-sentence~) and =M-e= (~forward-sentence~) move to the beginning or end of the current sentence.
 - =M-g i= (~imenu~) jumps to an interactively chosen definition in current buffer.
 - =M-x outline-minor-mode= folds and unfolds declarations, namespaces and sections.
-- =M-x hs-minor-mode= folds and unfolds the proofs of theorems, keeping their statements visible: =C-c @ C-c= (~hs-toggle-hiding~) toggles the proof at point, =C-c @ C-t= (~hs-hide-all~) hides all of them.  Once the Lean server has elaborated the whole file, its document symbols tell where each declaration begins and ends, so that a declaration that tree-sitter misparses does not keep the others from folding; until then, and without a server, the declarations are those that tree-sitter parses.  Set ~elph-fold-node-types~ and ~elph-fold-keywords~ to fold other declarations, such as definitions, too, or ~elph-fold-hideshow~ to =nil= to fold bracketed terms instead.
+- =M-x hs-minor-mode= folds and unfolds the proofs of theorems, keeping their statements visible: =C-c @ C-c= (~hs-toggle-hiding~) toggles the proof at point, =C-c @ C-t= (~hs-hide-all~) hides all of them.  Once the Lean server has elaborated the whole file, its document symbols tell where each declaration begins and ends, so that a declaration that tree-sitter misparses does not keep the others from folding; until then, and without a server, the declarations are those that tree-sitter parses.  Set ~elph-fold-keywords~ to fold other declarations, such as definitions, too, or ~elph-fold-hideshow~ to =nil= to fold bracketed terms instead.
 
 ** Indentation
 
@@ -90,7 +90,7 @@ Elph combines a tree-sitter Lean grammar and semantic information from the Lean 
 
 - =TAB= (~indent-for-tab-command~) indents the current line, =C-M-\= (~indent-region~) the active region.
 - Pressing =TAB= again right away moves the line on to the next plausible column, from the deepest to column 0, and around again.  After the last line of a nested block, it is up to you which enclosing block the next line belongs to, and no parser can tell before you have written it.
-- ELPH indents from the parse tree, not from a set of regular expressions.  Each top-level command is parsed on its own for this, so that a construct the grammar misparses does not disturb the commands after it.  Where the grammar cannot make sense of a construct — Lean's ~for~ and ~while~ loops, for example, are not modeled by it — the affected lines are left exactly as you wrote them, since Lean's indentation is significant and a wrong guess would change what your code means.
+- ELPH indents from the parse tree, not from a set of regular expressions.  Each top-level command is parsed on its own for this, so that a construct the grammar misparses does not disturb the commands after it.  Where the grammar cannot make sense of a construct — a parse error, or a command that it does not know, such as a user-defined one — the affected lines are left exactly as you wrote them, since Lean's indentation is significant and a wrong guess would change what your code means.  The same goes for the few layouts that Lean code writes in more than one way, such as the alternatives of a ~match~ that begins in the middle of a line, and a ~deriving~ clause.
 - For the same reason, where the Lean server has processed a command without error, =C-M-\= and electric indentation leave its lines alone until you change them: Lean accepted their columns.  An explicit =TAB= on a line still indents it.
 
 ** Comments
@@ -122,13 +122,13 @@ To automatically enable features (e.g. Eglot) when ELPH is started, customize ~e
 
 ** Grammar
 
-ELPH needs the Lean tree-sitter grammar [[https://github.com/travitch/tree-sitter-lean][tree-sitter-lean]].  The recipe to build it from source is the ~elph-grammar-recipe~ option, which ELPH appends to ~treesit-language-source-alist~; an entry for ~lean~ that you have added there yourself takes precedence.  The recipe pins a revision on purpose, because tree-sitter grammars rename and restructure nodes between releases, which would silently leave highlighting and indentation doing nothing.
+ELPH needs the Lean tree-sitter grammar [[https://github.com/travitch/tree-sitter-lean-lazy][tree-sitter-lean-lazy]], whose tree-sitter language is ~lean-lazy~.  It is built for error isolation: it recognizes the structure of commands, declarations and blocks, but leaves terms as flat sequences of tokens, so that a notation it does not know spoils as little as possible.  Earlier versions of ELPH used the grammar [[https://github.com/travitch/tree-sitter-lean][tree-sitter-lean]], whose language was ~lean~; ELPH no longer uses that one, which you may uninstall.  The recipe to build the grammar from source is the ~elph-grammar-recipe~ option, which ELPH appends to ~treesit-language-source-alist~; an entry for ~lean-lazy~ that you have added there yourself takes precedence.  The recipe pins a revision on purpose, because tree-sitter grammars rename and restructure nodes between releases, which would silently leave highlighting and indentation doing nothing.
 
-ELPH offers to install the grammar when you first visit a Lean file.  You can also install it yourself at any time with =M-x treesit-install-language-grammar RET lean RET=, and check an existing installation by evaluating =(treesit-ready-p 'lean)=.  Either way, Git and a C compiler need to be available, and the resulting shared library lands in =~/.emacs.d/tree-sitter/=.  The rest of ELPH — Unicode input, LSP, compilation — works without the grammar, so a Lean buffer stays usable if the installation fails.
+ELPH offers to install the grammar when you first visit a Lean file.  You can also install it yourself at any time with =M-x treesit-install-language-grammar RET lean-lazy RET=, and check an existing installation by evaluating =(treesit-ready-p 'lean-lazy)=.  Either way, Git and a C compiler need to be available, and the resulting shared library lands in =~/.emacs.d/tree-sitter/=.  The rest of ELPH — Unicode input, LSP, compilation — works without the grammar, so a Lean buffer stays usable if the installation fails.
 
 ** Highlighting
 
-How much of the syntax is highlighted is governed by the Emacs-wide ~treesit-font-lock-level~ option, which defaults to 3.  Level 1 highlights comments and the names that declarations introduce, level 2 adds keywords, commands like =#eval= and strings, level 3 adds types, built-ins, constants, numbers, escape sequences and string interpolation, and level 4 adds operators, brackets, delimiters, function calls, field accesses and variable references.  Changing the option takes effect in existing buffers:
+How much of the syntax is highlighted is governed by the Emacs-wide ~treesit-font-lock-level~ option, which defaults to 3.  Level 1 highlights comments and the names that declarations introduce, level 2 adds keywords, commands like =#eval= and strings, level 3 adds types, built-ins, constants and numbers, and level 4 adds operators, brackets, delimiters, tactic names, named arguments and variable references.  Changing the option takes effect in existing buffers:
 
 #+begin_src emacs-lisp
 (setopt treesit-font-lock-level 4)

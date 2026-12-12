@@ -25,7 +25,7 @@
 Point is at the beginning of the buffer."
   (declare (indent 1) (debug t))
   `(progn
-     (skip-unless (treesit-ready-p 'lean t))
+     (skip-unless (treesit-ready-p elph-language t))
      (elph-rpc-test-with-source
        (let ((elph-prepare-eglot nil)
              (elph-prepare-infoview nil) (elph-input-method nil))
@@ -98,7 +98,7 @@ KIND defaults to that of declarations; CHILDREN are its children."
           "  exact 1\n"
           "\n"
           "end N\n")
-  "A file whose first proof makes tree-sitter misparse the rest.")
+  "A file whose first proof tree-sitter cannot parse.")
 
 (defun elph-fold-test-broken-symbols ()
   "Return the document symbols of `elph-fold-test-broken'."
@@ -114,8 +114,9 @@ KIND defaults to that of declarations; CHILDREN are its children."
     (hs-minor-mode 1)
     (should (equal (elph-rpc-test-pending-methods)
                    '("textDocument/documentSymbol")))
-    ;; The buffer's tree loses `b' in the error of `a'.
-    (should (equal (elph-fold-test-hide-all) nil))
+    ;; The buffer's tree confines the error to `a', which it ends before
+    ;; its body, so that only `b' folds.
+    (should (equal (elph-fold-test-hide-all) '("\n  rfl")))
     (elph-fold-test-answer (elph-fold-test-broken-symbols))
     (should (= (length elph-fold--symbols) 3))
     ;; `a' is examined lexically, and `def' is not folded.
@@ -253,8 +254,7 @@ KIND defaults to that of declarations; CHILDREN are its children."
 (ert-deftest elph-fold-test-options ()
   "Other declarations can be folded, or brackets instead."
   (elph-fold-test-with elph-fold-test-broken
-    (let ((elph-fold-keywords '("theorem" "def"))
-          (elph-fold-node-types '("theorem" "def")))
+    (let ((elph-fold-keywords '("theorem" "def")))
       (hs-minor-mode 1)
       (elph-fold-test-answer (elph-fold-test-broken-symbols))
       (should (equal (elph-fold-test-hide-all)
