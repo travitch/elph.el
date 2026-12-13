@@ -295,11 +295,12 @@ command in your editor."
       (let* ((params (cadr (nth 1 sent)))
              (item (plist-get params :textDocument)))
         (should (equal (plist-get params :dependencyBuildMode) "once"))
-        (should (equal (plist-get item :version) 0))
+        ;; The versions go on from the closed document's.
+        (should (equal (plist-get item :version) 8))
         (should (equal (plist-get item :text) "import A\n"))
         (should (equal (plist-get item :languageId) "lean"))
         (should (string-suffix-p "/B.lean" (plist-get item :uri))))
-      (should (= eglot--docver 0))
+      (should (= eglot--docver 8))
       (should-not eglot--recent-changes)
       (setq buffer-file-name nil))))
 

@@ -19,8 +19,11 @@
 ;; the Lean LSP server; and it teaches ElDoc how to display this
 ;; information.  Lean's `$/lean/fileProgress' notifications are
 ;; handled by a method of `elph-eglot-server' and displayed by
-;; `elph-progress'.  Lean's remote procedure calls, which the info
-;; view uses, go through the transport registered with `elph-rpc'.
+;; `elph-progress'; the versions of a document that is closed and
+;; opened again, as by a revert, go on from the closed one's, so that
+;; late reports on the closed document are dropped.  Lean's remote
+;; procedure calls, which the info view uses, go through the transport
+;; registered with `elph-rpc'.
 ;; Lean's semantic tokens are requested by `elph-semantic' rather than
 ;; by `eglot-semantic-tokens-mode', which is turned off meanwhile.
 ;; Files whose imports changed are restarted by `elph-restart', through
@@ -285,11 +288,14 @@ that Eglot's own `eglot--signal-textDocument/didClose' and
 `eglot--signal-textDocument/didOpen' reset: these are internals of
 Eglot, kept to this function.  Pending changes are dropped rather than
 sent, as Eglot's didOpen does: the text that didOpen sends includes
-them, and the idle timer that would send them finds nothing to send."
-  (eglot--signal-textDocument/didClose)
-  (setq eglot--recent-changes nil
-        eglot--docver 0
-        eglot--TextDocumentIdentifier-cache nil)
+them, and the idle timer that would send them finds nothing to send.
+The versions of the document go on from those of the closed one,
+rather than from 0 as Eglot's would: see \"Document versions\" below."
+  (let ((version eglot--docver))
+    (eglot--signal-textDocument/didClose)
+    (setq eglot--recent-changes nil
+          eglot--docver (max 0 (1+ version))
+          eglot--TextDocumentIdentifier-cache nil))
   (eglot--flymake-reset)
   (jsonrpc-notify server :textDocument/didOpen (elph-eglot--did-open-params)))
 
@@ -428,19 +434,77 @@ when the server shuts down or the buffer is killed."
     (remove-hook 'eglot-managed-mode-hook
                  #'elph-eglot--progress-when-managed t)))
 
+;;;; Document versions
+
+;; Eglot numbers the versions of a document from 0 each time it opens
+;; it, and it closes the document and opens it again around a revert,
+;; as `elph-eglot--restart-file' does.  The file worker of the closed
+;; document goes on sending `$/lean/fileProgress' until it handles the
+;; close, so reports on the closed document may come in after the
+;; reopen: were the versions to start over, they could not be told
+;; from reports on the new text, and a late report that the old text
+;; is done would have `elph-semantic' take the new worker's partial
+;; tokens for the whole buffer's.  So the versions of a reopened
+;; document go on from those of the closed one, which LSP allows, since
+;; the client chooses the version in `textDocument/didOpen', and which
+;; Lean echoes in its notifications: the handler of
+;; `$/lean/fileProgress' below then drops the old worker's reports for
+;; their version.  Eglot drops its diagnostics for the same reason.
+;;
+;; Eglot has no option for this.  The two advices below rely on its
+;; internals: `eglot--signal-textDocument/didClose' sets
+;; `eglot--docver' to -1, and `eglot--signal-textDocument/didOpen'
+;; sets it to 0, then builds the document, version included, with
+;; `eglot--TextDocumentItem', which nothing else calls.
+
+(defvar-local elph-eglot--closed-version nil
+  "Version of the buffer's document when it was last closed, or nil.
+Nil once the document is open again.  It is permanent: a revert that
+does not preserve modes kills the local variables between the close
+and the reopen.")
+(put 'elph-eglot--closed-version 'permanent-local t)
+
+(defun elph-eglot--note-closed-version (&rest _)
+  "Remember the version of the document that is about to be closed.
+Advice before `eglot--signal-textDocument/didClose', which has effect
+in buffers managed by an `elph-eglot-server' only.  The document is
+open when `eglot--docver' is not negative."
+  (when (and (>= eglot--docver 0)
+             (cl-typep (ignore-errors (eglot--current-server-or-lose))
+                       'elph-eglot-server))
+    (setq elph-eglot--closed-version eglot--docver)))
+
+(defun elph-eglot--continue-version (&rest _)
+  "Have the document being opened go on from the version it was closed at.
+Advice before `eglot--TextDocumentItem', which Eglot calls when it opens
+the document, after setting `eglot--docver' to 0."
+  (when (and elph-eglot--closed-version (eql eglot--docver 0))
+    (setq eglot--docver (1+ elph-eglot--closed-version)))
+  (setq elph-eglot--closed-version nil))
+
+(advice-add 'eglot--signal-textDocument/didClose :before
+            #'elph-eglot--note-closed-version)
+(advice-add 'eglot--TextDocumentItem :before #'elph-eglot--continue-version)
+
 (cl-defmethod eglot-handle-notification
   ((server elph-eglot-server) (_method (eql $/lean/fileProgress))
    &key textDocument processing &allow-other-keys)
   "Display the ranges of a document that SERVER is still PROCESSING.
-TEXTDOCUMENT identifies the document and its version; reports for a
-version older than the buffer's are ignored, since the buffer has
-changed and a newer report is due.  See `elph-progress-update'."
+TEXTDOCUMENT identifies the document and its version.  Only reports
+on the buffer's version count: one on an older version is out of date,
+since the buffer has changed and a newer report is due.  This also
+drops late reports on a document that was closed and opened again,
+as by a revert, since the versions of the reopened document go on from
+those of the closed one (see \"Document versions\" above).  A report on
+a newer version than the buffer's is not on its open document either:
+the document is closed, with version -1, during a revert.  See
+`elph-progress-update'."
   (when-let* ((uri (plist-get textDocument :uri))
               (path (expand-file-name (eglot-uri-to-path uri)))
               (buffer (eglot--find-buffer-visiting server path)))
     (with-current-buffer buffer
       (let ((version (plist-get textDocument :version)))
-        (unless (and (integerp version) (< version eglot--docver))
+        (unless (and (integerp version) (/= version eglot--docver))
           (add-hook 'eglot-managed-mode-hook
                     #'elph-eglot--progress-when-managed nil t)
           (elph-progress-update
