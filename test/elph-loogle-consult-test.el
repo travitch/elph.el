@@ -228,7 +228,9 @@ Return its value, or nil after a quit.  Vertico is on meanwhile."
           (minibuffer-with-setup-hook
               (:append #'elph-loogle-consult-test-keys)
             (condition-case nil
-                (execute-kbd-macro (vconcat (kbd "<f12>") (kbd keys)))
+                (let ((command-error-function
+                       #'elph-test-command-error-except-quit))
+                  (execute-kbd-macro (vconcat (kbd "<f12>") (kbd keys))))
               (quit nil))))
       (use-global-map global)
       (vertico-mode -1))

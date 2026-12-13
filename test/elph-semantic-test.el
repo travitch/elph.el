@@ -472,18 +472,13 @@ Skip unless the Lean grammar is installed."
     (elph-semantic-mode 1)
     (elph-semantic-test-wait)
     (elph-semantic-test-answer nil)
-    (let* ((process (make-pipe-process :name "elph-semantic-test" :noquery t))
-           (server (make-instance 'elph-eglot-server :process process
-                                  :name "elph-semantic-test")))
-      (unwind-protect
-          (progn
-            (setf (eglot--managed-buffers server) (list (current-buffer)))
-            (should-not (eglot-handle-request
-                         server 'workspace/semanticTokens/refresh))
-            (eglot-handle-request server 'workspace/semanticTokens/refresh)
-            (elph-semantic-test-wait)
-            (should (= (elph-semantic-test-requests) 2)))
-        (delete-process process)))))
+    (elph-test-with-eglot-server server
+      (setf (eglot--managed-buffers server) (list (current-buffer)))
+      (should-not (eglot-handle-request
+                   server 'workspace/semanticTokens/refresh))
+      (eglot-handle-request server 'workspace/semanticTokens/refresh)
+      (elph-semantic-test-wait)
+      (should (= (elph-semantic-test-requests) 2)))))
 
 (defvar revert-buffer-preserve-modes)
 
@@ -507,56 +502,53 @@ worker counts as covering the whole buffer, though it has the tokens of
 the part elaborated so far only: past them, the tree-sitter features
 that the tokens supersede are left out, and keywords lose their face."
   (elph-semantic-test-with-elph elph-semantic-test-text
-    (let* ((process (make-pipe-process :name "elph-semantic-test" :noquery t))
-           (server (make-instance 'elph-eglot-server :process process
-                                  :name "elph-semantic-test"))
-           (buffer (current-buffer))
-           (theorem (save-excursion (goto-char (point-min))
-                                    (search-forward "theorem")
-                                    (match-beginning 0))))
-      (unwind-protect
-          (cl-letf (((symbol-function 'eglot--find-buffer-visiting)
-                     (lambda (_server _path) buffer))
-                    ((symbol-function 'jsonrpc-notify) #'ignore)
-                    ((symbol-function 'eglot--current-server-or-lose)
-                     (lambda () server))
-                    ((symbol-function 'eglot--languageId)
-                     (lambda (&rest _) "lean")))
-            (setq buffer-file-name
-                  (expand-file-name "x.lean" temporary-file-directory))
-            ;; Eglot's hooks, added when it starts managing the buffer,
-            ;; before `elph-semantic-mode' adds its own.
-            (add-hook 'before-revert-hook
-                      #'eglot--signal-textDocument/didClose nil t)
-            (add-hook 'after-revert-hook #'eglot--after-revert-hook nil t)
-            (elph-semantic-mode 1)
-            ;; The old document, edited twice, is elaborated and highlighted.
-            (setq eglot--docver 2)
-            (elph-semantic-test-file-progress server 2 nil)
-            (elph-semantic-test-wait)
-            (elph-semantic-test-answer '((1 0 3 keyword) (3 0 7 keyword)))
-            (should (= (elph-semantic--covered-end) (point-max)))
-            ;; The file changed on disk and is reverted: ELPH's hooks run,
-            ;; and Eglot closes the document and opens it again.
-            (run-hooks 'before-revert-hook)
-            (let ((revert-buffer-preserve-modes t))
-              (run-hooks 'after-revert-hook))
-            ;; The new worker has elaborated the `def' so far.
-            (elph-semantic-test-file-progress server eglot--docver 3)
-            (should (= (elph-progress-frontier) theorem))
-            ;; The old worker's last report comes in late.
-            (elph-semantic-test-file-progress server 2 nil)
-            ;; The new worker answers with the tokens of what it has
-            ;; elaborated.
-            (elph-semantic-test-wait)
-            (elph-semantic-test-answer '((1 0 3 keyword)))
-            (font-lock-flush)
-            (font-lock-ensure)
-            (should (elph-semantic-test-has-face-p 'font-lock-keyword-face
-                                                   "theorem"))
-            (should (<= (elph-semantic--covered-end) theorem)))
-        (setq buffer-file-name nil)
-        (delete-process process)))))
+    (elph-test-with-eglot-server server
+      (let ((buffer (current-buffer))
+            (theorem (save-excursion (goto-char (point-min))
+                                     (search-forward "theorem")
+                                     (match-beginning 0))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'eglot--find-buffer-visiting)
+                       (lambda (_server _path) buffer))
+                      ((symbol-function 'jsonrpc-notify) #'ignore)
+                      ((symbol-function 'eglot--current-server-or-lose)
+                       (lambda () server))
+                      ((symbol-function 'eglot--languageId)
+                       (lambda (&rest _) "lean")))
+              (setq buffer-file-name
+                    (expand-file-name "x.lean" temporary-file-directory))
+              ;; Eglot's hooks, added when it starts managing the buffer,
+              ;; before `elph-semantic-mode' adds its own.
+              (add-hook 'before-revert-hook
+                        #'eglot--signal-textDocument/didClose nil t)
+              (add-hook 'after-revert-hook #'eglot--after-revert-hook nil t)
+              (elph-semantic-mode 1)
+              ;; The old document, edited twice, is elaborated and highlighted.
+              (setq eglot--docver 2)
+              (elph-semantic-test-file-progress server 2 nil)
+              (elph-semantic-test-wait)
+              (elph-semantic-test-answer '((1 0 3 keyword) (3 0 7 keyword)))
+              (should (= (elph-semantic--covered-end) (point-max)))
+              ;; The file changed on disk and is reverted: ELPH's hooks run,
+              ;; and Eglot closes the document and opens it again.
+              (run-hooks 'before-revert-hook)
+              (let ((revert-buffer-preserve-modes t))
+                (run-hooks 'after-revert-hook))
+              ;; The new worker has elaborated the `def' so far.
+              (elph-semantic-test-file-progress server eglot--docver 3)
+              (should (= (elph-progress-frontier) theorem))
+              ;; The old worker's last report comes in late.
+              (elph-semantic-test-file-progress server 2 nil)
+              ;; The new worker answers with the tokens of what it has
+              ;; elaborated.
+              (elph-semantic-test-wait)
+              (elph-semantic-test-answer '((1 0 3 keyword)))
+              (font-lock-flush)
+              (font-lock-ensure)
+              (should (elph-semantic-test-has-face-p 'font-lock-keyword-face
+                                                     "theorem"))
+              (should (<= (elph-semantic--covered-end) theorem)))
+          (setq buffer-file-name nil))))))
 
 (ert-deftest elph-semantic-test-eglot-tokens-off ()
   "Eglot's semantic tokens are kept off while `elph-semantic-mode' is on."

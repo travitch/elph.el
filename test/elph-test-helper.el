@@ -5,8 +5,10 @@
 ;;; Commentary:
 
 ;; Builders for the JSON that Lean's RPC methods return (as parsed by
-;; Eglot: plists and vectors), a sample of interactive goals, and a
-;; fake RPC transport, which logs the restarts of files too.
+;; Eglot: plists and vectors), a sample of interactive goals, a fake
+;; RPC transport, which logs the restarts of files too, and an
+;; `elph-eglot-server' without a server.  It also keeps the clearing of
+;; the echo area from printing blank lines in batch runs.
 
 ;;; Code:
 
@@ -34,6 +36,54 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'elph-rpc)
+
+;; Quiet test output.  Code clears the echo area with `(message nil)'
+;; or with a message that formats to the empty string: Quail does when
+;; it activates an input method, `tooltip-mode' before each command in
+;; the minibuffer tests, ELPH's Loogle commands when they are done.  In
+;; batch, where there is no echo area, each such call prints a blank
+;; line, hundreds of them over the test suite.  This advice only exists
+;; to suppress those blank lines in the test output; other messages,
+;; ERT's included, are printed as usual.
+(defun elph-test--drop-empty-message (message format &rest args)
+  "Call MESSAGE with FORMAT and ARGS, unless it would only print a blank line.
+Advice around `message' in batch runs of the test suite, to suppress
+the blank lines that clearing the echo area prints there."
+  (if (and noninteractive
+           (or (null format) (equal (apply #'format-message format args) "")))
+      (current-message)
+    (apply message format args)))
+
+(advice-add 'message :around #'elph-test--drop-empty-message)
+
+;; Quiet test output, too.  Tests that drive the minibuffer with
+;; keyboard macros end them with C-g.  The command loop of the macro
+;; reports the quit by ringing the bell and printing "Quit", which batch
+;; writes to stdout without a newline, so that the run ends with a line
+;; of "QuitQuit...".  The tests bind `command-error-function' to the
+;; function below while they run their macros, only to suppress that
+;; output; they still see the quit itself.
+(defun elph-test-command-error-except-quit (data context caller)
+  "Report the error DATA as usual, unless it is a quit.
+With CONTEXT and CALLER, it is a `command-error-function' for tests
+whose keyboard macros quit on purpose, to keep \"Quit\" out of the test
+output.  C-g in the minibuffer signals `minibuffer-quit', a kind of
+`quit'."
+  (unless (memq 'quit (get (car data) 'error-conditions))
+    (command-error-default-function data context caller)))
+
+(defmacro elph-test-with-eglot-server (server &rest body)
+  "Run BODY with SERVER bound to an `elph-eglot-server' on a dummy process.
+The process is deleted afterwards, without the note that jsonrpc's
+sentinel would print about it."
+  (declare (indent 1) (debug t))
+  (let ((process (make-symbol "process")))
+    `(let* ((,process (make-pipe-process :name "elph-test-server" :noquery t))
+            (,server (make-instance 'elph-eglot-server :process ,process
+                                    :name "elph-test-server")))
+       (unwind-protect (progn ,@body)
+         (set-process-sentinel ,process #'ignore)
+         (delete-process ,process)))))
 
 (defun elph-test-ref (n)
   "Return an RPC reference to object N, in wire format v1."

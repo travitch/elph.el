@@ -16,18 +16,8 @@
 (require 'cl-lib)
 (require 'elph-eglot)
 
-(defmacro elph-eglot-test-with-server (server &rest body)
-  "Run BODY with SERVER bound to a `elph-eglot-server' on a dummy process."
-  (declare (indent 1) (debug t))
-  (let ((process (make-symbol "process")))
-    `(let* ((,process (make-pipe-process :name "elph-eglot-test" :noquery t))
-            (,server (make-instance 'elph-eglot-server :process ,process
-                                    :name "elph-eglot-test")))
-       (unwind-protect (progn ,@body)
-         (delete-process ,process)))))
-
 (ert-deftest elph-eglot-test-has-widgets ()
-  (elph-eglot-test-with-server server
+  (elph-test-with-eglot-server server
     (cl-flet ((options (initargs)
                 (setf (eglot--saved-initargs server) initargs)
                 (eglot-initialization-options server)))
@@ -45,7 +35,7 @@
 
 (ert-deftest elph-eglot-test-publish-diagnostics ()
   "Trace placeholders are described for Flymake; the hook runs."
-  (elph-eglot-test-with-server server
+  (elph-test-with-eglot-server server
     (let* ((pushed nil) (changed nil)
            (buffer (get-buffer-create " *elph-eglot-test*"))
            (elph-rpc-diagnostics-functions (list (lambda (b) (push b changed))))
@@ -101,7 +91,7 @@ of the closed document keeps reporting until it learns of the close,
 and these reports reach Emacs after the revert: they must
 not move the frontier of the reverted text, which `elph-semantic'
 takes as the extent of the server's tokens."
-  (elph-eglot-test-with-server server
+  (elph-test-with-eglot-server server
     (let ((buffer (get-buffer-create " *elph-eglot-test-revert*")))
       (unwind-protect
           (cl-letf (((symbol-function 'eglot--find-buffer-visiting)
@@ -146,7 +136,7 @@ The document was not edited before the revert, so the reports of both
 workers would be on version 0 if the versions started over.  The revert
 does not preserve modes: the local variables are killed between the
 close and the reopen."
-  (elph-eglot-test-with-server server
+  (elph-test-with-eglot-server server
     (let ((buffer (get-buffer-create " *elph-eglot-test-revert-0*")))
       (unwind-protect
           (cl-letf (((symbol-function 'eglot--find-buffer-visiting)
@@ -177,7 +167,7 @@ close and the reopen."
 
 (ert-deftest elph-eglot-test-progress-while-closed ()
   "Progress that comes in while the document is closed is dropped."
-  (elph-eglot-test-with-server server
+  (elph-test-with-eglot-server server
     (let ((buffer (get-buffer-create " *elph-eglot-test-closed*")))
       (unwind-protect
           (cl-letf (((symbol-function 'eglot--find-buffer-visiting)

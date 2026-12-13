@@ -306,24 +306,21 @@ command in your editor."
 
 (ert-deftest elph-restart-test-eglot-diagnostics ()
   "Eglot's handler passes the published diagnostics on."
-  (let* ((process (make-pipe-process :name "elph-restart-test" :noquery t))
-         (server (make-instance 'elph-eglot-server :process process
-                                :name "elph-restart-test"))
-         (buffer (get-buffer-create " *elph-restart-test*"))
-         (received nil)
-         (elph-rpc-publish-diagnostics-functions
-          (list (lambda (b diagnostics) (push (cons b diagnostics) received))))
-         (diagnostics (vector (elph-restart-test-diagnostic
-                               elph-restart-test-should))))
-    (unwind-protect
-        (cl-letf (((symbol-function 'eglot--flymake-handle-push) #'ignore)
-                  ((symbol-function 'eglot--find-buffer-visiting)
-                   (lambda (_server _path) buffer)))
-          (eglot-handle-notification server 'textDocument/publishDiagnostics
-                                     :uri "file:///B.lean"
-                                     :diagnostics diagnostics :version 0)
-          (should (equal received (list (cons buffer diagnostics)))))
-      (kill-buffer buffer)
-      (delete-process process))))
+  (elph-test-with-eglot-server server
+    (let* ((buffer (get-buffer-create " *elph-restart-test*"))
+           (received nil)
+           (elph-rpc-publish-diagnostics-functions
+            (list (lambda (b diagnostics) (push (cons b diagnostics) received))))
+           (diagnostics (vector (elph-restart-test-diagnostic
+                                 elph-restart-test-should))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'eglot--flymake-handle-push) #'ignore)
+                    ((symbol-function 'eglot--find-buffer-visiting)
+                     (lambda (_server _path) buffer)))
+            (eglot-handle-notification server 'textDocument/publishDiagnostics
+                                       :uri "file:///B.lean"
+                                       :diagnostics diagnostics :version 0)
+            (should (equal received (list (cons buffer diagnostics)))))
+        (kill-buffer buffer)))))
 
 ;;; elph-restart-test.el ends here
