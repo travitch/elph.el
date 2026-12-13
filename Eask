@@ -21,9 +21,12 @@
 (script "test" "eask test ert test/*-test.el")
 
 (source "gnu")
+(source "nongnu")
 
 (depends-on "emacs" "31.1")
 
-;; Optional integrations, needed only to byte-compile them.
+;; Optional integrations, needed only to byte-compile and test them.
 (development
- (depends-on "consult"))
+ (depends-on "cape")
+ (depends-on "consult")
+ (depends-on "markdown-mode"))

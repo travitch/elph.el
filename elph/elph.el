@@ -635,10 +635,20 @@ the first one included.  The ranges include the newlines.  This is a
        (treesit-ready-p 'markdown t)
        (treesit-ready-p 'markdown-inline t)))
 
+(defun elph--doc-comment-embed-language (_node)
+  "Return `markdown', the language embedded in doc comments.
+This stands for the symbol `markdown' as the `:embed' of
+`elph--doc-comment-range-settings'.  The symbol itself does not do,
+because once the markdown-mode package is loaded it is also a
+function, the command `markdown', and Emacs 31 calls an `:embed'
+function to get the language; for `:local' rules it does so even for
+commands, and so runs `markdown'."
+  'markdown)
+
 (defun elph--doc-comment-range-settings ()
   "Return the `treesit-range-settings' for the Markdown of doc comments."
   (treesit-range-rules
-   :embed 'markdown
+   :embed #'elph--doc-comment-embed-language
    :host elph-language
    :local t
    :range-fn #'elph-doc-comment-text-ranges
