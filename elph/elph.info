@@ -162,6 +162,14 @@ one and the expected type where there is none.
      keeps showing the last one while point or the mouse is elsewhere,
      so that you can read it, and disappears when the view moves to
      another location.
+   • The _Proof_ section, first, tells whether Lean accepted the proofs
+     of the declaration around point: ‘✓ Goals accomplished’ once a
+     theorem, or an example of a proposition, has elaborated without
+     errors and without ‘sorry’, or ‘✗ 2 unsolved goals at 14:15’ for
+     each tactic that leaves goals unsolved, where ‘RET’ or a click
+     visits the tactic.  The section shows nothing while Lean has not
+     finished with the declaration, and an edit clears the status of
+     everything from the edit on until Lean has checked it again.
    • Content that no longer describes the location — while Lean is still
      answering, or where there is no tactic state — stays in place,
      dimmed, instead of disappearing.
@@ -620,6 +628,17 @@ echo area by putting a wrapper in place of Eglot's ElDoc hover function
 (‘eglot-hover-eldoc-function’) in ‘eldoc-documentation-functions’, in
 ELPH buffers where ‘elph-infoview-mode’ is on.
 
+   ‘elph-proof-status’, ‘t’ by default, has ELPH's LSP clients announce
+Lean's capability ‘silentDiagnosticSupport’, with which the server
+reports each accepted theorem with a silent "Goals accomplished!"
+message; the Proof section shows these, while Flymake and the Messages
+section leave them out.  Set it to ‘nil’, and restart the server, to do
+without them; the Proof section then shows unsolved goals only.
+‘elph-infoview-lean-proof-status-marks’ sets the marks of the section,
+‘elph-infoview-lean-goals-accomplished’ and
+‘elph-infoview-lean-unsolved-goals’ are its faces.  To do without the
+section, remove ‘lean-proof-status’ from ‘elph-infoview-sources-alist’.
+
    ‘elph-infoview-dim-delay’, 0.3 seconds by default, is how long a
 section may wait for the language server before it is dimmed as
 outdated.
@@ -876,30 +895,30 @@ Node: Top192
 Node: Get Started2470
 Node: Usage3148
 Node: Info view (tactic state expected type messages and hover)3614
-Node: Elaboration progress8020
-Node: Changed dependent files8709
-Node: Unicode input10001
-Node: Navigation10973
-Node: Indentation12693
-Node: Comments14736
-Node: Loogle search15153
-Node: Configuration15844
-Node: Grammar16760
-Node: Highlighting18384
-Node: Markdown in doc comments19284
-Node: Semantic highlighting20462
-Node: Indentation (1)23924
-Node: Info view25189
-Node: Elaboration progress (1)29828
-Node: Restarting files31344
-Node: Input method33184
-Node: Installation34839
-Node: Installation from Sources35690
-Node: Manual Installation35889
-Node: Installation via package-vc36694
-Ref: Installation via package-vc-selected-packages37339
-Ref: Installation via use-package vc38196
-Node: License and Maintenance38837
+Node: Elaboration progress8594
+Node: Changed dependent files9283
+Node: Unicode input10575
+Node: Navigation11547
+Node: Indentation13267
+Node: Comments15310
+Node: Loogle search15727
+Node: Configuration16418
+Node: Grammar17334
+Node: Highlighting18958
+Node: Markdown in doc comments19858
+Node: Semantic highlighting21036
+Node: Indentation (1)24498
+Node: Info view25763
+Node: Elaboration progress (1)31108
+Node: Restarting files32624
+Node: Input method34464
+Node: Installation36119
+Node: Installation from Sources36970
+Node: Manual Installation37169
+Node: Installation via package-vc37974
+Ref: Installation via package-vc-selected-packages38619
+Ref: Installation via use-package vc39476
+Node: License and Maintenance40117
 
 End Tag Table
 

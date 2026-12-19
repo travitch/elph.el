@@ -38,6 +38,7 @@
 (require 'elph)
 (require 'elph-checked)
 (require 'elph-progress)
+(require 'elph-proof-status)
 (require 'elph-restart)
 (require 'elph-rpc)
 (require 'elph-semantic)
@@ -416,14 +417,17 @@ for any output."
               nil))
 
 (cl-defmethod eglot-client-capabilities ((server elph-eglot-server))
-  "Announce Lean-specific capabilities in addition to Eglot's for SERVER."
+  "Announce Lean-specific capabilities in addition to Eglot's for SERVER.
+With `elph-proof-status', that includes `silentDiagnosticSupport', for
+the \"Goals accomplished!\" messages; silent diagnostics are kept out
+of Flymake by the handler of `textDocument/publishDiagnostics' below."
   ;; Not `incrementalDiagnosticSupport': Eglot's handler of
   ;; `textDocument/publishDiagnostics' replaces a document's
-  ;; diagnostics instead of appending to them.  Not
-  ;; `silentDiagnosticSupport' either: silent diagnostics would have
-  ;; to be filtered out before they reach Flymake.
+  ;; diagnostics instead of appending to them.
   (append (cl-call-next-method server)
-          (list :lean (list :rpcWireFormat "v1"))))
+          (list :lean (append (list :rpcWireFormat "v1")
+                              (and elph-proof-status
+                                   (list :silentDiagnosticSupport t))))))
 
 (defun elph-eglot--progress-when-managed ()
   "Remove the display of Lean's progress once Eglot stops managing.
@@ -549,22 +553,25 @@ options of `elph-eglot-contact' takes precedence."
   ((server elph-eglot-server) (method (eql textDocument/publishDiagnostics))
    &rest args &key uri diagnostics &allow-other-keys)
   "Handle the diagnostics that SERVER publishes for the document URI.
-Describe the trace placeholders in DIAGNOSTICS for Flymake (see
-`elph-rpc-describe-trace-placeholders'), let Eglot handle them, and
-tell ELPH with `elph-rpc-diagnostics-published'.  METHOD and ARGS are passed on."
-  (when elph-rpc-has-widgets
-    (setq args (plist-put
-                (copy-sequence args) :diagnostics
-                (vconcat
-                 (seq-map (lambda (diagnostic)
-                            (let ((message (plist-get diagnostic :message)))
-                              (if (stringp message)
-                                  (plist-put (copy-sequence diagnostic)
-                                             :message
-                                             (elph-rpc-describe-trace-placeholders
-                                              message))
-                                diagnostic)))
-                          diagnostics)))))
+Leave out the silent ones, such as \"Goals accomplished!\" (see
+`elph-proof-status'), and describe the trace placeholders in the
+others for Flymake (see `elph-rpc-describe-trace-placeholders'), let
+Eglot handle them, and tell ELPH with `elph-rpc-diagnostics-published',
+which gets all DIAGNOSTICS as published.  METHOD and ARGS are passed
+on."
+  (let ((shown (seq-remove #'elph-proof-status-silent-p diagnostics)))
+    (when elph-rpc-has-widgets
+      (setq shown
+            (seq-map (lambda (diagnostic)
+                       (let ((message (plist-get diagnostic :message)))
+                         (if (stringp message)
+                             (plist-put (copy-sequence diagnostic)
+                                        :message
+                                        (elph-rpc-describe-trace-placeholders
+                                         message))
+                           diagnostic)))
+                     shown)))
+    (setq args (plist-put (copy-sequence args) :diagnostics (vconcat shown))))
   (apply #'cl-call-next-method server method args)
   (when-let* ((uri)
               (path (expand-file-name (eglot-uri-to-path uri)))

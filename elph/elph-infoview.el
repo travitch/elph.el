@@ -54,8 +54,8 @@
   :group 'elph-infoview)
 
 (defcustom elph-infoview-sources-alist
-  '((elph-mode lean-goal lean-subexpr lean-term-goal lean-messages
-               lean-hover))
+  '((elph-mode lean-proof-status lean-goal lean-subexpr lean-term-goal
+               lean-messages lean-hover))
   "Alist mapping major modes to the sources shown for their buffers.
 Each element is (MODE SOURCE...).  A buffer uses the first element
 whose MODE it is derived from."

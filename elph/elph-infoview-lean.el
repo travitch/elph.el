@@ -9,6 +9,10 @@
 
 ;; Sources for `elph-infoview' that show Lean's proof state:
 ;;
+;; - `lean-proof-status': whether Lean accomplished the goals of the
+;;   declaration around point, or where it left goals unsolved, from
+;;   the diagnostics it tags for this (`elph-proof-status'); see the
+;;   section "Rendering the status of proofs";
 ;; - `lean-goal': the tactic state, from Lean's RPC procedure
 ;;   `Lean.Widget.getInteractiveGoals';
 ;; - `lean-term-goal': the expected type, from
@@ -62,6 +66,7 @@
 
 (require 'elph)
 (require 'elph-infoview)
+(require 'elph-proof-status)
 (require 'elph-rpc)
 
 (declare-function eglot-managed-p "eglot" ())
@@ -621,14 +626,16 @@ text."
 (defun elph-infoview-lean--render-diagnostics (result)
   "Render the diagnostics of RESULT on its line, or return nil.
 RESULT is from `getInteractiveDiagnostics', called at a position
-whose line it is about."
+whose line it is about.  Silent diagnostics, such as \"Goals
+accomplished!\", are left out; the Proof section shows those."
   (let* ((line (plist-get (plist-get (elph-rpc-result-params result)
                                      :position)
                           :line))
          (diagnostics (seq-filter
                        (lambda (diagnostic)
-                         (elph-infoview-lean-diagnostic-on-line-p
-                          diagnostic line))
+                         (and (not (elph-proof-status-silent-p diagnostic))
+                              (elph-infoview-lean-diagnostic-on-line-p
+                               diagnostic line)))
                        (elph-rpc-result-value result))))
     (when diagnostics
       (elph-infoview-lean-render-messages diagnostics result))))
@@ -969,6 +976,108 @@ so that \\[xref-go-back] returns there."
   (elph-infoview-lean-visit
    (or (get-text-property (point) 'elph-infoview-lean-location)
        (user-error "No location here"))))
+
+;;;; Rendering the status of proofs
+
+;; The Proof section tells whether Lean accepted the proofs of the
+;; declaration around point, from the diagnostics that Lean tags for
+;; this (see `elph-proof-status'): "Goals accomplished" once it has,
+;; or each place where goals are left unsolved, which visits it.  It
+;; needs no request: the published diagnostics are at hand.
+
+(defface elph-infoview-lean-goals-accomplished
+  '((t (:inherit success)))
+  "Face for the mark of a declaration whose goals are all accomplished."
+  :group 'elph-infoview-lean)
+
+(defface elph-infoview-lean-unsolved-goals
+  '((t (:inherit error)))
+  "Face for the mark of goals that a proof leaves unsolved."
+  :group 'elph-infoview-lean)
+
+(defcustom elph-infoview-lean-proof-status-marks '("✓" . "✗")
+  "The marks of the Proof section, as (ACCOMPLISHED . UNSOLVED)."
+  :type '(cons (string :tag "Goals accomplished")
+               (string :tag "Unsolved goals"))
+  :group 'elph-infoview-lean)
+
+(defun elph-infoview-lean--count-goals (message)
+  "Return the number of goals in MESSAGE, the text of `unsolved goals'.
+Each goal has one target, after `⊢' (or `|' in `conv' mode) at the
+beginning of a line.  Return nil if there is none to count."
+  (when (stringp message)
+    (let ((count 0) (start 0))
+      (while (string-match "^[⊢|] " message start)
+        (setq count (1+ count) start (match-end 0)))
+      (and (> count 0) count))))
+
+(defun elph-infoview-lean--proof-status-payload (entries)
+  "Return the payload of the Proof section for ENTRIES, or nil.
+ENTRIES are those of `elph-proof-status-at'.  The payload has no
+markers, so that two can be compared: a list of plists (:kind KIND
+:file FILE :position POSITION :count COUNT), POSITION being the LSP
+position where the diagnostic starts and COUNT the number of goals left
+unsolved there, or nil."
+  (mapcar (lambda (entry)
+            (let ((diagnostic (plist-get entry :diagnostic)))
+              (list :kind (plist-get entry :kind)
+                    :file (buffer-file-name (buffer-base-buffer))
+                    :position (plist-get
+                               (or (plist-get diagnostic :fullRange)
+                                   (plist-get diagnostic :range))
+                               :start)
+                    :count (and (eq (plist-get entry :kind) 'unsolved)
+                                (elph-infoview-lean--count-goals
+                                 (plist-get diagnostic :message))))))
+          entries))
+
+(defun elph-infoview-lean--request-proof-status (done)
+  "Call DONE at once with the status of the proofs around point."
+  (funcall done 'ok (elph-infoview-lean--proof-status-payload
+                     (elph-proof-status-at (point))))
+  nil)
+
+(defun elph-infoview-lean--unsolved-line (status)
+  "Return the line of the Proof section for STATUS, unsolved goals."
+  (let* ((position (plist-get status :position))
+         (where (format "%d:%d" (1+ (plist-get position :line))
+                        (1+ (plist-get position :character))))
+         (count (plist-get status :count))
+         (file (plist-get status :file)))
+    (concat (propertize (cdr elph-infoview-lean-proof-status-marks)
+                        'face 'elph-infoview-lean-unsolved-goals)
+            " "
+            (propertize (if (eql count 1) "1 unsolved goal"
+                          (if count (format "%d unsolved goals" count)
+                            "Unsolved goals"))
+                        'face 'elph-infoview-lean-unsolved-goals)
+            " at "
+            (if file
+                (propertize where
+                            'face 'link
+                            'elph-infoview-lean-location (list file position)
+                            'keymap elph-infoview-lean-location-map
+                            'mouse-face 'highlight
+                            'help-echo "mouse-1, RET: visit the unsolved goals")
+              (propertize where 'face 'elph-infoview-lean-message-position)))))
+
+(defun elph-infoview-lean--render-proof-status (payload)
+  "Render PAYLOAD, of `elph-infoview-lean--proof-status-payload', or nil.
+Unsolved goals are listed, one line each; without them, a declaration
+of which Lean accomplished the goals gets one line that says so."
+  (let ((unsolved (seq-filter (lambda (status)
+                                (eq (plist-get status :kind) 'unsolved))
+                              payload)))
+    (cond
+     (unsolved
+      (mapconcat #'elph-infoview-lean--unsolved-line unsolved "\n"))
+     ((seq-some (lambda (status) (eq (plist-get status :kind) 'accomplished))
+                payload)
+      (concat (propertize (car elph-infoview-lean-proof-status-marks)
+                          'face 'elph-infoview-lean-goals-accomplished)
+              " "
+              (propertize "Goals accomplished"
+                          'face 'elph-infoview-lean-goals-accomplished))))))
 
 ;;;; Expanding and collapsing traces
 
@@ -1454,6 +1563,15 @@ METHOD takes the TextDocumentPositionParams of point as parameters."
 (defun elph-infoview-lean--define-sources ()
   "Register the Lean sources with `elph-infoview'."
   (elph-infoview-define-source
+   'lean-proof-status
+   :title "Proof"
+   :order 5
+   :delay 0.1
+   :request #'elph-infoview-lean--request-proof-status
+   :render #'elph-infoview-lean--render-proof-status
+   :key #'identity
+   :empty-policy 'hide)
+  (elph-infoview-define-source
    'lean-goal
    :title "Tactic state"
    :order 10
@@ -1583,10 +1701,11 @@ for how the section keeps up."
                  #'elph-infoview-lean--line-range done))
 
 (defun elph-infoview-lean--diagnostics-changed (buffer)
-  "Refresh the Messages sections of the views located in BUFFER.
+  "Refresh the Messages and Proof sections of the views located in BUFFER.
 Called through `elph-rpc-diagnostics-functions' when the server has
 published diagnostics for BUFFER or finished processing it."
-  (elph-infoview-refresh-source buffer 'lean-messages))
+  (elph-infoview-refresh-source buffer 'lean-messages)
+  (elph-infoview-refresh-source buffer 'lean-proof-status))
 
 (add-hook 'elph-rpc-diagnostics-functions
           #'elph-infoview-lean--diagnostics-changed)
