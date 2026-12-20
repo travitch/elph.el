@@ -181,10 +181,10 @@ one and the expected type where there is none.
      of a whole proof, shows on each of them.  The section updates as
      Lean elaborates or after edits, even while point rests, and
      disappears on lines without messages.
-   • The _Hover_ section, last, shows the hover information at point in
-     full — the signature and the whole docstring, which the echo area
-     cuts to one line — its markdown rendered by ‘markdown-ts-view-mode’
-     if available, else by ‘gfm-view-mode’ of the markdown-mode package,
+   • The _Hover_ section shows the hover information at point in full —
+     the signature and the whole docstring, which the echo area cuts to
+     one line — its markdown rendered by ‘markdown-ts-view-mode’ if
+     available, else by ‘gfm-view-mode’ of the markdown-mode package,
      else as plain text, with Lean code blocks highlighted by
      ‘elph-mode’.  While the following view is visible, ElDoc does not
      show hover in the echo area; while it is hidden, ElDoc shows hover
@@ -194,6 +194,25 @@ one and the expected type where there is none.
      (‘textDocument/definition’), also for declarations of the current
      file and local variables, which Lean's hover does not locate; ‘RET’
      or a click there visits it.
+   • The _Module hierarchy_ section, last, shows where the file stands
+     among the modules of its project: its module, the modules it
+     imports and those that import it, from Lean's module hierarchy
+     requests, as the "Module Hierarchy" view of VS Code does.  Each
+     module name visits its file with ‘RET’ or a click, and the
+     modifiers of an import follow it, such as ‘[private, meta]’ (‘meta
+     + non-meta’ for a module imported both ways).  ‘TAB’ anywhere on a
+     module's line, or ‘RET’ and a click on the line but its name, such
+     as on the fold indicator, expand the module in place to list its
+     own imports, or the modules that import it, fetched as needed, so
+     that you can walk the hierarchy in both directions; collapse it the
+     same way.  At most 50 modules are listed under one; a line ‘… N
+     more’ lists the rest.  The section does not depend on point: it is
+     fetched once per buffer, and again when the hierarchy may have
+     changed — when the view comes to the buffer from another or
+     appears, when a Lean buffer is saved, when the file is restarted,
+     and once Lean has processed an edited header — or when you press
+     ‘g’.  Expanded modules stay expanded meanwhile.  It needs Lean 4.22
+     or later, and is hidden otherwise.
    • Goals are Lean's _interactive goals_, as in VS Code: each goal
      shows its case label, its hypotheses (several with the same type on
      one line, a ‘let’ with its value after ‘:=’) and its target after
@@ -639,6 +658,20 @@ without them; the Proof section then shows unsolved goals only.
 ‘elph-infoview-lean-unsolved-goals’ are its faces.  To do without the
 section, remove ‘lean-proof-status’ from ‘elph-infoview-sources-alist’.
 
+   ‘elph-infoview-lean-modules’ chooses what the Module hierarchy
+section shows: ‘(imports imported-by)’ by default, the modules that the
+file imports and those that import it; set it to ‘(imports)’ for the
+imports alone, or to ‘nil’ to do without the section and its requests.
+‘elph-infoview-lean-modules-limit’, 50 by default, is how many modules
+are listed under one before a line stands for the rest; ‘nil’ lists them
+all.  The faces of the section are ‘elph-infoview-lean-module’ (the
+file's own module, and modules without a file),
+‘elph-infoview-lean-module-heading’ and
+‘elph-infoview-lean-module-modifiers’; module names that visit their
+files are links, and the fold indicators are those of traces
+(‘elph-infoview-lean-trace-indicators’,
+‘elph-infoview-lean-trace-indicator’).
+
    ‘elph-infoview-dim-delay’, 0.3 seconds by default, is how long a
 section may wait for the language server before it is dimmed as
 outdated.
@@ -895,30 +928,30 @@ Node: Top192
 Node: Get Started2470
 Node: Usage3148
 Node: Info view (tactic state expected type messages and hover)3614
-Node: Elaboration progress8594
-Node: Changed dependent files9283
-Node: Unicode input10575
-Node: Navigation11547
-Node: Indentation13267
-Node: Comments15310
-Node: Loogle search15727
-Node: Configuration16418
-Node: Grammar17334
-Node: Highlighting18958
-Node: Markdown in doc comments19858
-Node: Semantic highlighting21036
-Node: Indentation (1)24498
-Node: Info view25763
-Node: Elaboration progress (1)31108
-Node: Restarting files32624
-Node: Input method34464
-Node: Installation36119
-Node: Installation from Sources36970
-Node: Manual Installation37169
-Node: Installation via package-vc37974
-Ref: Installation via package-vc-selected-packages38619
-Ref: Installation via use-package vc39476
-Node: License and Maintenance40117
+Node: Elaboration progress9919
+Node: Changed dependent files10608
+Node: Unicode input11900
+Node: Navigation12872
+Node: Indentation14592
+Node: Comments16635
+Node: Loogle search17052
+Node: Configuration17743
+Node: Grammar18659
+Node: Highlighting20283
+Node: Markdown in doc comments21183
+Node: Semantic highlighting22361
+Node: Indentation (1)25823
+Node: Info view27088
+Node: Elaboration progress (1)33265
+Node: Restarting files34781
+Node: Input method36621
+Node: Installation38276
+Node: Installation from Sources39127
+Node: Manual Installation39326
+Node: Installation via package-vc40131
+Ref: Installation via package-vc-selected-packages40776
+Ref: Installation via use-package vc41633
+Node: License and Maintenance42274
 
 End Tag Table
 

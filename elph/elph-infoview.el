@@ -55,7 +55,7 @@
 
 (defcustom elph-infoview-sources-alist
   '((elph-mode lean-proof-status lean-goal lean-subexpr lean-term-goal
-               lean-messages lean-hover))
+               lean-messages lean-hover lean-modules))
   "Alist mapping major modes to the sources shown for their buffers.
 Each element is (MODE SOURCE...).  A buffer uses the first element
 whose MODE it is derived from."
@@ -1033,10 +1033,19 @@ If there already is a following view, close this one and show that."
           (elph-infoview--schedule-all view t))
         (elph-infoview--check-visibility))))))
 
+(defvar elph-infoview-refresh-functions nil
+  "Functions called with a view that the user asks to re-query.
+They run in `elph-infoview-refresh', before the view's sections are
+queried again.  Sources that cache what they request, rather than ask
+the server at each location, drop their cache for the view's location
+here, so that the request that follows asks the server.")
+
 (defun elph-infoview-refresh ()
   "Re-query every section of the current view now."
   (interactive)
   (let ((view (or elph-infoview--view (user-error "Not in an info view"))))
+    (with-demoted-errors "Error in `elph-infoview-refresh-functions': %S"
+      (run-hook-with-args 'elph-infoview-refresh-functions view))
     (elph-infoview--schedule-all view t)))
 
 (defun elph-infoview-goto-location ()

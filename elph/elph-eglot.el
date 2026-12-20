@@ -252,17 +252,26 @@ yet once it has."
     (jsonrpc-notify server method params)))
 
 (defconst elph-eglot--method-capabilities
-  '(("textDocument/hover" . :hoverProvider)
-    ("textDocument/documentSymbol" . :documentSymbolProvider)
-    ("textDocument/semanticTokens/full" . :semanticTokensProvider))
-  "Alist mapping LSP request methods to the server capability they need.")
+  '(("textDocument/hover" :hoverProvider)
+    ("textDocument/documentSymbol" :documentSymbolProvider)
+    ("textDocument/semanticTokens/full" :semanticTokensProvider)
+    ("$/lean/prepareModuleHierarchy" :experimental :moduleHierarchyProvider)
+    ("$/lean/moduleHierarchy/imports" :experimental :moduleHierarchyProvider)
+    ("$/lean/moduleHierarchy/importedBy"
+     :experimental :moduleHierarchyProvider))
+  "Alist mapping LSP request methods to the server capability they need.
+Each capability is a path of keys into the server's capabilities, as
+for `eglot-server-capable'.  Lean announces its own requests among the
+`experimental' capabilities.")
 
 (defun elph-eglot--supports-p (_server method)
   "Return non-nil if the current buffer's server handles METHOD.
 Respects `eglot-ignored-server-capabilities'.  Methods without a known
-capability are assumed to be handled."
-  (if-let* ((capability (cdr (assoc method elph-eglot--method-capabilities))))
-      (eglot-server-capable capability)
+capability are assumed to be handled.  A capability that the server
+announces with an empty object, as Lean does `moduleHierarchyProvider',
+counts: Eglot tells it from an absent one."
+  (if-let* ((keys (cdr (assoc method elph-eglot--method-capabilities))))
+      (apply #'eglot-server-capable keys)
     t))
 
 (defun elph-eglot--capability (_server keys)

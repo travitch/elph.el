@@ -24,7 +24,11 @@
 ;; - `lean-hover': the full hover information, from LSP's
 ;;   `textDocument/hover', its markdown rendered by a markdown mode,
 ;;   and where the name at point is defined, from
-;;   `textDocument/definition'.
+;;   `textDocument/definition';
+;; - `lean-modules': the modules that the file imports and those that
+;;   import it, each expandable in turn, from Lean's module hierarchy
+;;   requests; it does not depend on point and is cached per buffer,
+;;   see the section "The module hierarchy".
 ;;
 ;; - `lean-subexpr': the term hovered over, or at point, in the view
 ;;   itself, from `Lean.Widget.InteractiveDiagnostics.infoToInteractive';
@@ -66,6 +70,7 @@
 
 (require 'elph)
 (require 'elph-infoview)
+(require 'elph-progress)
 (require 'elph-proof-status)
 (require 'elph-rpc)
 
@@ -393,7 +398,9 @@ Goals are separated by a blank line.  RESULT, if non-nil, is the
 ;;   the children of a trace are fetched, the trace.
 
 (defcustom elph-infoview-lean-trace-indicators nil
-  "Strings marking collapsed and expanded traces, or nil for the default.
+  "Strings marking collapsed and expanded nodes, or nil for the default.
+The nodes are the traces of the Messages section and the modules of
+the Module hierarchy section.
 The value is (COLLAPSED . EXPANDED), two strings of the same width.
 The default is (\"▶\" . \"▼\"), or (\">\" . \"v\") where these cannot
 be displayed."
@@ -433,7 +440,7 @@ be displayed."
 
 (defface elph-infoview-lean-trace-indicator
   '((t :inherit font-lock-builtin-face))
-  "Face of the fold indicator of a trace."
+  "Face of the fold indicator of a trace, or of a module."
   :group 'elph-infoview-lean)
 
 (defconst elph-infoview-lean--severities
@@ -449,16 +456,21 @@ be displayed."
   "RET" #'elph-infoview-lean-toggle-trace
   "<mouse-1>" #'elph-infoview-lean-toggle-trace)
 
-(defun elph-infoview-lean--indicator (expanded)
-  "Return the fold indicator of a trace, EXPANDED or not, as a string."
+(defun elph-infoview-lean--fold-indicator (expanded)
+  "Return the fold indicator of a node, EXPANDED or not, without properties.
+See `elph-infoview-lean-trace-indicators'."
   (let ((indicators (or elph-infoview-lean-trace-indicators
                         (if (and (char-displayable-p ?▶)
                                  (char-displayable-p ?▼))
                             '("▶" . "▼")
                           '(">" . "v")))))
-    (propertize (if expanded (cdr indicators) (car indicators))
-                'face 'elph-infoview-lean-trace-indicator
-                'elph-infoview-lean-trace-indicator t)))
+    (if expanded (cdr indicators) (car indicators))))
+
+(defun elph-infoview-lean--indicator (expanded)
+  "Return the fold indicator of a trace, EXPANDED or not, as a string."
+  (propertize (elph-infoview-lean--fold-indicator expanded)
+              'face 'elph-infoview-lean-trace-indicator
+              'elph-infoview-lean-trace-indicator t))
 
 (defun elph-infoview-lean--trace-lazy-p (trace)
   "Return non-nil if the children of TRACE must be fetched."
@@ -1547,6 +1559,835 @@ once with nil if nothing is selected or its references are gone."
 
 (add-hook 'elph-infoview-view-mode-hook #'elph-infoview-lean--view-setup)
 
+;;;; The module hierarchy
+
+;; The section `lean-modules' shows where the file stands among the
+;; modules of its project: the modules it imports and those that import
+;; it, as Lean's VS Code extension does in its "Module Hierarchy" view.
+;; Three requests of Lean's (Data/Lsp/Extra.lean, answered by
+;; Server/Watchdog.lean), which the server announces with the
+;; experimental capability `moduleHierarchyProvider' (since Lean
+;; 4.22), give it:
+;;
+;; - `$/lean/prepareModuleHierarchy', with the document, answers with
+;;   its `LeanModule' {name, uri}, or null if the server has no worker
+;;   for it;
+;; - `$/lean/moduleHierarchy/imports' and `.../importedBy', with a
+;;   module, answer with its direct imports, or the modules that
+;;   directly import it, each a `LeanImport' {module, kind}, sorted by
+;;   name.  The kind has `isPrivate', `isAll' and `metaKind': "nonMeta",
+;;   "meta", or "full" for a module imported both with and without
+;;   `meta'.  The server leaves out modules it finds no file for, so
+;;   every module has a `uri'.
+;;
+;; Each module is a line of its own: a fold indicator, its name, which
+;; visits its file (`elph-infoview-lean-location-map'), and the
+;; modifiers of the import.  Expanding a module
+;; (`elph-infoview-lean-toggle-module') lists its own imports, or its
+;; own importers, below it, fetched on demand, so that the hierarchy
+;; can be walked from the file in both directions.  The import graph
+;; has no cycles, but a server that is out of date could report one: a
+;; module that already is among those it was reached through does not
+;; expand.  At most `elph-infoview-lean-modules-limit' modules are
+;; listed under one, the rest behind a line that lists them on demand.
+;;
+;; The hierarchy does not depend on point, so the section does not ask
+;; the server at each location: what it fetched is cached per buffer
+;; (`elph-infoview-lean--modules'), and a request finds the answer
+;; there.  The cache is dropped when the hierarchy may have changed:
+;;
+;; - when a view moves to the buffer from another, or the following
+;;   view appears: another file may have changed meanwhile;
+;; - when a Lean buffer is saved (every buffer's cache);
+;; - when the file is restarted, or Eglot starts managing the buffer;
+;; - once Lean has processed the header of the file after an edit of
+;;   the header, or after the file was opened or restarted, as told by
+;;   its progress (`elph-infoview-lean--modules-await'): the server
+;;   learns a file's imports from its worker, when it has processed the
+;;   header;
+;; - when the user refreshes a view with `g'.
+;;
+;; Which modules are expanded is recorded in the source buffer, by
+;; path from the file (`elph-infoview-lean--modules-expanded'), so it
+;; survives the section being rendered anew, as when the view comes
+;; back to the buffer: expanded modules are listed again with their
+;; children, from the cache or fetched anew.  A response that renders
+;; the same as the shown one leaves the section as it is, expanded
+;; modules included; only `g' fetches the children of expanded
+;; modules again.
+;;
+;; The text properties of the section:
+;;
+;; - `elph-infoview-lean-module-node': on the line of a module, from
+;;   its indentation to its end, a plist (:buffer BUFFER :direction
+;;   DIRECTION :module MODULE :depth DEPTH :path PATH :cycle CYCLE).
+;;   BUFFER is the source buffer, DIRECTION `imports' or `imported-by',
+;;   MODULE the `LeanModule', PATH the list of DIRECTION and the names
+;;   of the modules from the file's down to this one.  Each line has a
+;;   distinct plist, which identifies it.
+;; - `elph-infoview-lean-module-children': on the children of expanded
+;;   modules, starting with the newline after the module's line, the
+;;   list of the modules they belong to, innermost first, as for traces.
+;; - `elph-infoview-lean-module-indicator': t on the fold indicator.
+;; - `elph-infoview-lean-module-loading': on the placeholder shown
+;;   while the children of a module are fetched, the module's node.
+;; - `elph-infoview-lean-module-more': on a line standing for the
+;;   modules beyond `elph-infoview-lean-modules-limit', from its
+;;   newline on, (BUFFER DIRECTION IMPORTS DEPTH PATH) for the rest.
+
+(defcustom elph-infoview-lean-modules '(imports imported-by)
+  "What the Module hierarchy section of the info view shows.
+A list of `imports', for the modules that the buffer's file imports,
+and `imported-by', for the modules that import it, in that order.
+Either way, each module expands to its own imports, or importers, in
+turn, and its name visits its file.  Nil means no section.
+
+The section needs a server that offers Lean's module hierarchy
+requests, Lean 4.22 or later.  It is shown where the info view's
+sources include `lean-modules', see `elph-infoview-sources-alist'."
+  :type '(set (const :tag "Imports" imports)
+              (const :tag "Imported by" imported-by))
+  :group 'elph-infoview-lean)
+
+(defcustom elph-infoview-lean-modules-limit 50
+  "Most modules listed under one in the Module hierarchy section.
+Beyond it, a line \"… N more\" stands for the rest, which \\`RET' or a
+click there lists.  Nil means no limit."
+  :type '(choice (natnum :tag "At most")
+                 (const :tag "No limit" nil))
+  :group 'elph-infoview-lean)
+
+(defface elph-infoview-lean-module
+  '((t :inherit font-lock-type-face))
+  "Face of the name of a module that is not a link to its file.
+That is the module of the buffer, at the top of the Module hierarchy
+section, and a module whose file does not exist."
+  :group 'elph-infoview-lean)
+
+(defface elph-infoview-lean-module-heading
+  '((t :inherit bold))
+  "Face of \"Imports:\" and \"Imported by:\" in the Module hierarchy section."
+  :group 'elph-infoview-lean)
+
+(defface elph-infoview-lean-module-modifiers
+  '((t :inherit font-lock-keyword-face))
+  "Face of the modifiers of an import, such as `[private, meta]'."
+  :group 'elph-infoview-lean)
+
+(defconst elph-infoview-lean--module-directions
+  '((imports "$/lean/moduleHierarchy/imports" :imports "Imports:")
+    (imported-by "$/lean/moduleHierarchy/importedBy" :imported-by
+                 "Imported by:"))
+  "The directions of the module hierarchy: (DIRECTION METHOD KEY HEADING).
+METHOD is the request that lists a module's neighbours that way, KEY
+the property of the section's payload that holds the file's, HEADING
+heads them in the section.")
+
+(defun elph-infoview-lean--direction (direction)
+  "Return (METHOD KEY HEADING) for DIRECTION of the module hierarchy."
+  (or (cdr (assq direction elph-infoview-lean--module-directions))
+      (error "Unknown direction of the module hierarchy: %S" direction)))
+
+;;;;; The cache
+
+(cl-defstruct (elph-infoview-lean--modules
+               (:constructor elph-infoview-lean--make-modules)
+               (:copier nil))
+  "What the Module hierarchy section knows of one buffer's module.
+`epoch' is the `elph-infoview-lean--modules-epoch' it is valid for.
+`state' is nil while nothing is known, `pending' while the file's
+module and its neighbours are being fetched, `ok' once `value' is the
+section's payload, `error' once `value' is the error of the fetch.
+`fetch', while pending, is (WAITERS), WAITERS being the functions to
+call with the outcome.  `children' maps (DIRECTION . NAME) to the
+imports of the module NAME that way, a vector, or to `pending' while
+they are fetched."
+  epoch state value fetch
+  (children (make-hash-table :test #'equal)))
+
+(defvar elph-infoview-lean--modules-epoch 0
+  "Number of the generation of the caches of the Module hierarchy section.
+Incrementing it drops every buffer's cache at once.")
+
+(defvar-local elph-infoview-lean--modules nil
+  "The `elph-infoview-lean--modules' of the buffer, or nil.")
+
+(defvar-local elph-infoview-lean--modules-serial 0
+  "Number of the explicit refreshes of the Module hierarchy in the buffer.
+It is part of the section's payload, so that a refresh with \\`g'
+renders the section anew, fetching the children of expanded modules
+again.")
+
+(defvar-local elph-infoview-lean--modules-expanded nil
+  "Hash table of the paths of the expanded modules of the buffer, or nil.
+See `elph-infoview-lean-module-node' in the commentary of the section
+\"The module hierarchy\" for paths.")
+
+(defvar-local elph-infoview-lean--modules-await t
+  "Whether the module hierarchy is due once Lean has processed the header.
+Set when the buffer is opened or restarted, or its header edited, and
+cleared once a progress report of the server shows the header
+processed; see `elph-infoview-lean--modules-progress'.")
+
+(defun elph-infoview-lean--modules-cache (&optional buffer)
+  "Return the cache of the Module hierarchy of BUFFER, creating it if needed.
+BUFFER defaults to the current buffer."
+  (with-current-buffer (or buffer (current-buffer))
+    (let ((cache elph-infoview-lean--modules))
+      (if (and cache (eql (elph-infoview-lean--modules-epoch cache)
+                          elph-infoview-lean--modules-epoch))
+          cache
+        (setq elph-infoview-lean--modules
+              (elph-infoview-lean--make-modules
+               :epoch elph-infoview-lean--modules-epoch))))))
+
+(defun elph-infoview-lean--modules-invalidate (buffer &optional deep)
+  "Have the Module hierarchy of BUFFER fetched again at the next request.
+If DEEP, forget the children of its modules too.  A fetch in flight
+still answers the requests waiting for it, but is not cached."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (if deep
+          (setq elph-infoview-lean--modules nil)
+        (when-let* ((cache elph-infoview-lean--modules))
+          (setf (elph-infoview-lean--modules-state cache) nil
+                (elph-infoview-lean--modules-value cache) nil
+                (elph-infoview-lean--modules-fetch cache) nil))))))
+
+(defun elph-infoview-lean--modules-changed (buffer &optional deep)
+  "Fetch the Module hierarchy of BUFFER again for the views located there.
+DEEP is as for `elph-infoview-lean--modules-invalidate'.  The section
+stays as it is until the answer arrives."
+  (when (buffer-live-p buffer)
+    (elph-infoview-lean--modules-invalidate buffer deep)
+    (elph-infoview-refresh-source buffer 'lean-modules)))
+
+(defun elph-infoview-lean--modules-supported-p ()
+  "Return non-nil if the server of the current buffer has a module hierarchy.
+That is, if it announces the capability `moduleHierarchyProvider', and
+the LSP client does not ignore it."
+  (and (elph-rpc-lsp-capability :experimental :moduleHierarchyProvider) t))
+
+;;;;; Requesting
+
+(defun elph-infoview-lean--modules-payload (buffer module serial groups results)
+  "Return the payload of the Module hierarchy section.
+It is (:buffer BUFFER :module MODULE :serial SERIAL :groups GROUPS
+KEY IMPORTS...): for each direction of GROUPS, its KEY (see
+`elph-infoview-lean--module-directions') and the imports of RESULTS
+in the same order, a vector."
+  (append (list :buffer buffer :module module :serial serial
+                :groups groups)
+          (cl-loop for direction in groups
+                   for imports in results
+                   append (list (nth 1 (elph-infoview-lean--direction
+                                        direction))
+                                (or imports [])))))
+
+(defun elph-infoview-lean--fetch-modules (cache fetch)
+  "Fetch the current buffer's module and its neighbours into CACHE.
+FETCH is (WAITERS); each of WAITERS, a function as the DONE of a
+source's `:request', is called with the outcome: `ok' and the
+section's payload (nil if the server knows no module for the buffer),
+or `error' and the error.  WAITERS may change until then.  The outcome
+is recorded in CACHE, unless the cache was invalidated meanwhile."
+  (let ((buffer (current-buffer))
+        (groups (seq-filter (lambda (direction)
+                              (memq direction elph-infoview-lean-modules))
+                            (mapcar #'car
+                                    elph-infoview-lean--module-directions)))
+        (serial elph-infoview-lean--modules-serial))
+    (setf (elph-infoview-lean--modules-state cache) 'pending
+          (elph-infoview-lean--modules-fetch cache) fetch)
+    (cl-labels
+        ((finish (status value)
+           (when (eq (elph-infoview-lean--modules-fetch cache) fetch)
+             (setf (elph-infoview-lean--modules-state cache) status
+                   (elph-infoview-lean--modules-value cache) value
+                   (elph-infoview-lean--modules-fetch cache) nil))
+           (let ((waiters (reverse (car fetch))))
+             (setcar fetch nil)
+             (dolist (done waiters)
+               (funcall done status value))))
+         (neighbours (module)
+           (let* ((results (make-list (length groups) nil))
+                  (remaining (length groups))
+                  (failed nil))
+             (cl-loop
+              for direction in groups
+              for cell on results
+              do (let ((cell cell))
+                   (with-current-buffer buffer
+                     (elph-rpc-lsp-request
+                      (car (elph-infoview-lean--direction direction))
+                      (list :module module)
+                      (lambda (status value)
+                        (unless failed
+                          (if (not (eq status 'ok))
+                              (progn (setq failed t)
+                                     (finish status value))
+                            (setcar cell value)
+                            (when (zerop (cl-decf remaining))
+                              (finish 'ok (elph-infoview-lean--modules-payload
+                                           buffer module serial groups
+                                           results)))))))))))))
+      (elph-rpc-lsp-request
+       "$/lean/prepareModuleHierarchy"
+       (lambda (position-params)
+         (list :textDocument (plist-get position-params :textDocument)))
+       (lambda (status module)
+         (cond ((not (eq status 'ok)) (finish status module))
+               ((not (and module (listp module))) (finish 'ok nil))
+               ((not (buffer-live-p buffer))
+                (finish 'error "the buffer was killed"))
+               ((null groups)
+                (finish 'ok (elph-infoview-lean--modules-payload
+                             buffer module serial nil nil)))
+               (t (neighbours module))))))))
+
+(defun elph-infoview-lean--request-modules (done)
+  "Call DONE with the module hierarchy of the current buffer.
+From the cache if possible; otherwise fetch it, once for all the
+requests made meanwhile.  The request that returns cancels only the
+call of DONE, not the fetch, which fills the cache for the next
+request.  Without `elph-infoview-lean-modules', or if the server has no
+module hierarchy, answer at once with nothing, which hides the section."
+  (if (not (and elph-infoview-lean-modules
+                (elph-infoview-lean--modules-supported-p)))
+      (progn (funcall done 'ok nil) nil)
+    (let ((cache (elph-infoview-lean--modules-cache)))
+      (pcase (elph-infoview-lean--modules-state cache)
+        ('ok (funcall done 'ok (elph-infoview-lean--modules-value cache)) nil)
+        ('error (funcall done 'error (elph-infoview-lean--modules-value cache))
+                nil)
+        (state
+         (let ((fetch (or (and (eq state 'pending)
+                               (elph-infoview-lean--modules-fetch cache))
+                          (list nil)))
+               (answered nil))
+           (push (lambda (status value)
+                   (setq answered t)
+                   (funcall done status value))
+                 (car fetch))
+           (let ((waiter (caar fetch)))
+             (unless (eq state 'pending)
+               (elph-infoview-lean--fetch-modules cache fetch))
+             (unless answered
+               (lambda ()
+                 (setcar fetch (delq waiter (car fetch))))))))))))
+
+;;;;; Children
+
+(defun elph-infoview-lean--module-key (node)
+  "Return (DIRECTION . NAME), the key of the children of NODE."
+  (cons (plist-get node :direction)
+        (plist-get (plist-get node :module) :name)))
+
+(defun elph-infoview-lean--fetch-module-children (node cache callback)
+  "Fetch the children of NODE into CACHE, then call CALLBACK.
+CALLBACK gets the children, a vector of imports, or (error . NOTE) if
+the fetch failed; failures are not cached, so that expanding NODE again
+tries again.  CALLBACK may be called before this returns."
+  (let ((key (elph-infoview-lean--module-key node))
+        (table (elph-infoview-lean--modules-children cache)))
+    (puthash key 'pending table)
+    (with-current-buffer (plist-get node :buffer)
+      (elph-rpc-lsp-request
+       (car (elph-infoview-lean--direction (plist-get node :direction)))
+       (list :module (plist-get node :module))
+       (lambda (status value)
+         (if (eq status 'ok)
+             (let ((children (if (vectorp value) value
+                               (vconcat value))))
+               (puthash key children table)
+               (funcall callback children))
+           (when (eq (gethash key table) 'pending)
+             (remhash key table))
+           (funcall callback
+                    (cons 'error (elph-infoview--error-note status value)))))))))
+
+(defun elph-infoview-lean--module-children (node)
+  "Return the children of NODE: a vector, `pending' or (error . NOTE).
+If they are not known, fetch them; once they arrive, they replace the
+loading placeholders of NODE's module in every view."
+  (let ((buffer (plist-get node :buffer)))
+    (if (not (buffer-live-p buffer))
+        (cons 'error "the buffer was killed")
+      (let* ((cache (elph-infoview-lean--modules-cache buffer))
+             (known (gethash (elph-infoview-lean--module-key node)
+                             (elph-infoview-lean--modules-children cache))))
+        (or known
+            (let ((sync t)
+                  (result 'pending))
+              (elph-infoview-lean--fetch-module-children
+               node cache
+               (lambda (children)
+                 (if sync
+                     (setq result children)
+                   (elph-infoview-lean--fill-module-placeholders
+                    node children))))
+              (setq sync nil)
+              result))))))
+
+(defun elph-infoview-lean--module-expanded-p (buffer path)
+  "Return non-nil if the module at PATH is expanded in BUFFER."
+  (and (buffer-live-p buffer)
+       (when-let* ((table (buffer-local-value
+                           'elph-infoview-lean--modules-expanded buffer)))
+         (gethash path table))))
+
+(defun elph-infoview-lean--module-set-expanded (buffer path expanded)
+  "Record that the module at PATH is EXPANDED in BUFFER, or not."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (if expanded
+          (puthash path t (or elph-infoview-lean--modules-expanded
+                              (setq elph-infoview-lean--modules-expanded
+                                    (make-hash-table :test #'equal))))
+        (when elph-infoview-lean--modules-expanded
+          (remhash path elph-infoview-lean--modules-expanded))))))
+
+;;;;; Rendering
+
+(defvar-keymap elph-infoview-lean-module-map
+  :doc "Keymap on the lines of modules in the Module hierarchy section."
+  "TAB" #'elph-infoview-lean-toggle-module
+  "RET" #'elph-infoview-lean-toggle-module
+  "<mouse-1>" #'elph-infoview-lean-toggle-module)
+
+(defvar-keymap elph-infoview-lean-module-link-map
+  :doc "Keymap on the names of modules in the Module hierarchy section."
+  :parent elph-infoview-lean-location-map
+  "TAB" #'elph-infoview-lean-toggle-module)
+
+(defvar-keymap elph-infoview-lean-modules-more-map
+  :doc "Keymap on the line standing for more modules in the Module hierarchy."
+  "RET" #'elph-infoview-lean-modules-show-more
+  "<mouse-1>" #'elph-infoview-lean-modules-show-more
+  "<mouse-2>" #'elph-infoview-lean-modules-show-more)
+
+(defun elph-infoview-lean--import-modifiers (kind)
+  "Return the modifiers of an import of KIND, a `LeanImportKind', or nil.
+For example \"[private, meta]\"; nil for a plain public import.  A
+module imported both with and without `meta' is \"meta + non-meta\"."
+  (let ((words (delq nil
+                     (list (and (elph-infoview-lean--true-p
+                                 (plist-get kind :isPrivate))
+                                "private")
+                           (and (elph-infoview-lean--true-p
+                                 (plist-get kind :isAll))
+                                "all")
+                           (pcase (plist-get kind :metaKind)
+                             ("meta" "meta")
+                             ("full" "meta + non-meta"))))))
+    (and words (concat "[" (string-join words ", ") "]"))))
+
+(defun elph-infoview-lean--module-name (module)
+  "Return the name of MODULE, a `LeanModule', as a link to its file.
+A module without an existing file is not a link."
+  (let ((name (or (plist-get module :name) "?"))
+        (file (elph-rpc-uri-to-file (plist-get module :uri))))
+    (if (and file (file-exists-p file))
+        (propertize name
+                    'face 'link
+                    'elph-infoview-lean-location
+                    (list file '(:line 0 :character 0))
+                    'keymap elph-infoview-lean-module-link-map
+                    'mouse-face 'highlight
+                    'help-echo (format "mouse-1, RET: visit %s; TAB: \
+expand or collapse" (abbreviate-file-name file)))
+      (propertize name 'face 'elph-infoview-lean-module))))
+
+(defun elph-infoview-lean--insert-module-node (buffer direction import
+                                                      depth parent-path)
+  "Insert the line of IMPORT, a `LeanImport', at point.
+BUFFER is the source buffer, DIRECTION that of the hierarchy, DEPTH the
+module's depth (1 for the neighbours of the file), PARENT-PATH the path
+of the module it is listed under.  If the module is expanded in BUFFER,
+its children follow."
+  (let* ((module (plist-get import :module))
+         (name (plist-get module :name))
+         (cycle (and (member name (cdr parent-path)) t))
+         (path (append parent-path (list name)))
+         (node (list :buffer buffer :direction direction :module module
+                     :depth depth :path path :cycle cycle))
+         (expanded (and (not cycle)
+                        (elph-infoview-lean--module-expanded-p buffer path)))
+         (beg (point)))
+    (insert (make-string (* 2 depth) ?\s))
+    (if cycle
+        (insert (make-string (string-width
+                              (elph-infoview-lean--fold-indicator nil))
+                             ?\s))
+      (insert (propertize (elph-infoview-lean--fold-indicator expanded)
+                          'face 'elph-infoview-lean-trace-indicator
+                          'elph-infoview-lean-module-indicator t
+                          'mouse-face 'highlight)))
+    (insert " " (elph-infoview-lean--module-name module))
+    (when-let* ((modifiers (elph-infoview-lean--import-modifiers
+                            (plist-get import :kind))))
+      (insert " " (propertize modifiers
+                              'face 'elph-infoview-lean-module-modifiers)))
+    (when cycle
+      (insert " " (propertize "(cycle)" 'face 'shadow)))
+    (put-text-property beg (point) 'elph-infoview-lean-module-node node)
+    (unless cycle
+      ;; The rest of the line toggles; the name keeps its link.
+      (let ((pos beg))
+        (while (< pos (point))
+          (let ((next (next-single-property-change pos 'keymap nil (point))))
+            (unless (get-text-property pos 'keymap)
+              (add-text-properties
+               pos next
+               (list 'keymap elph-infoview-lean-module-map
+                     'help-echo "mouse-1, RET, TAB: expand or collapse")))
+            (setq pos next)))))
+    (when expanded
+      (elph-infoview-lean--insert-module-children node))))
+
+(defun elph-infoview-lean--insert-module-list (buffer direction imports
+                                                      depth path)
+  "Insert IMPORTS at DEPTH, each on a new line, under the module at PATH.
+BUFFER and DIRECTION are as for `elph-infoview-lean--insert-module-node'.
+Beyond `elph-infoview-lean-modules-limit', a line stands for the rest."
+  (let* ((count (length imports))
+         (limit elph-infoview-lean-modules-limit)
+         (shown (if (and limit (> count (max limit 1))) (max limit 1) count)))
+    (dotimes (i shown)
+      (insert "\n")
+      (elph-infoview-lean--insert-module-node buffer direction
+                                              (seq-elt imports i) depth path))
+    (when (< shown count)
+      (let ((beg (point)))
+        (insert "\n" (make-string (* 2 depth) ?\s)
+                (propertize (format "… %d more" (- count shown))
+                            'face 'link
+                            'keymap elph-infoview-lean-modules-more-map
+                            'mouse-face 'highlight
+                            'help-echo "mouse-1, RET: list them"))
+        (put-text-property beg (point) 'elph-infoview-lean-module-more
+                           (list buffer direction (seq-drop imports shown)
+                                 depth path))))))
+
+(defun elph-infoview-lean--insert-module-children (node &optional children)
+  "Insert the children of NODE at point, each on a new line.
+CHILDREN are as returned by `elph-infoview-lean--module-children',
+which gives them by default: while they are fetched, a placeholder
+stands for them."
+  (let* ((beg (point))
+         (depth (1+ (plist-get node :depth)))
+         (indent (make-string (* 2 depth) ?\s))
+         (children (or children (elph-infoview-lean--module-children node))))
+    (pcase children
+      ((pred vectorp)
+       (if (seq-empty-p children)
+           (insert "\n" indent (propertize "none" 'face 'shadow))
+         (elph-infoview-lean--insert-module-list
+          (plist-get node :buffer) (plist-get node :direction) children
+          depth (plist-get node :path))))
+      (`(error . ,note)
+       (insert "\n" indent (propertize note 'face 'error)))
+      (_
+       (insert "\n" indent (propertize "loading…" 'face 'elph-infoview-note))
+       (put-text-property beg (point) 'elph-infoview-lean-module-loading node)))
+    (elph-infoview-lean--add-to-list-property
+     beg (point) 'elph-infoview-lean-module-children node)))
+
+(defun elph-infoview-lean--module-text (outer function &rest args)
+  "Return the text that FUNCTION inserts when called with ARGS.
+It is marked as children of OUTER, a list of nodes, innermost first,
+as the text it is inserted into."
+  (with-temp-buffer
+    (apply function args)
+    (dolist (node outer)
+      (elph-infoview-lean--add-to-list-property
+       (point-min) (point-max) 'elph-infoview-lean-module-children node))
+    (buffer-string)))
+
+(defun elph-infoview-lean--render-modules (payload)
+  "Render PAYLOAD of the Module hierarchy section, or return nil.
+The module of the buffer comes first, then, per direction, its heading
+and the modules that way, or \"none\".  Return nil if there is no
+module, or no module in any direction."
+  (when-let* ((module (plist-get payload :module))
+              (groups (plist-get payload :groups))
+              ((seq-some (lambda (direction)
+                           (not (seq-empty-p
+                                 (plist-get payload
+                                            (nth 1 (elph-infoview-lean--direction
+                                                    direction))))))
+                         groups)))
+    (let ((buffer (plist-get payload :buffer))
+          (name (plist-get module :name)))
+      (with-temp-buffer
+        (insert (propertize name 'face 'elph-infoview-lean-module))
+        (dolist (direction groups)
+          (pcase-let ((`(,_method ,key ,heading)
+                       (elph-infoview-lean--direction direction)))
+            (let ((imports (plist-get payload key)))
+              (insert "\n" (propertize heading
+                                       'face 'elph-infoview-lean-module-heading))
+              (if (seq-empty-p imports)
+                  (insert " " (propertize "none" 'face 'shadow))
+                (elph-infoview-lean--insert-module-list
+                 buffer direction imports 1 (list direction name))))))
+        (buffer-string)))))
+
+;;;;; Expanding and collapsing modules
+
+(defun elph-infoview-lean--module-at (&optional pos)
+  "Return (NODE BEG . END) for the line of a module at POS, or nil.
+POS defaults to point; if it is not on the module's text, the module
+of its line counts."
+  (let* ((prop 'elph-infoview-lean-module-node)
+         (pos (or pos (point)))
+         (pos (if (get-text-property pos prop) pos
+                (save-excursion
+                  (goto-char pos)
+                  (text-property-not-all (line-beginning-position)
+                                         (line-end-position) prop nil)))))
+    (when-let* ((pos pos)
+                (node (get-text-property pos prop)))
+      (cons node
+            (cons (if (and (> pos (point-min))
+                           (eq node (get-text-property (1- pos) prop)))
+                      (previous-single-property-change pos prop nil
+                                                       (point-min))
+                    pos)
+                  (next-single-property-change pos prop nil (point-max)))))))
+
+(defun elph-infoview-lean--module-children-end (node pos)
+  "Return the end of the children of NODE that start at POS, or nil.
+Nil means that NODE is collapsed."
+  (let ((prop 'elph-infoview-lean-module-children)
+        (end pos))
+    (while (and (< end (point-max))
+                (memq node (get-text-property end prop)))
+      (setq end (next-single-property-change end prop nil (point-max))))
+    (and (> end pos) end)))
+
+(defun elph-infoview-lean--set-module-indicator (beg end expanded)
+  "Show the module whose line is BEG..END as EXPANDED or not."
+  (when-let* ((pos (text-property-any beg end
+                                      'elph-infoview-lean-module-indicator t)))
+    (let* ((next (next-single-property-change
+                  pos 'elph-infoview-lean-module-indicator nil end))
+           (props (text-properties-at pos))
+           (indicator (propertize (elph-infoview-lean--fold-indicator expanded)
+                                  'face 'elph-infoview-lean-trace-indicator)))
+      ;; Keep the properties of the line, but not those of the view.
+      (cl-loop for (prop value) on props by #'cddr
+               unless (memq prop '(face elph-infoview-section))
+               do (put-text-property 0 (length indicator) prop value
+                                     indicator))
+      (elph-infoview-replace-body-text pos next indicator))))
+
+(defun elph-infoview-lean--fill-module-placeholders (node children)
+  "Replace the placeholders of NODE's module in every view by CHILDREN.
+That is, the placeholders of the modules with the same source buffer,
+direction and name as NODE.  CHILDREN is a vector of imports or
+\(error . NOTE)."
+  (let ((buffer (plist-get node :buffer))
+        (key (elph-infoview-lean--module-key node))
+        (prop 'elph-infoview-lean-module-loading))
+    (dolist (view-buffer (buffer-list))
+      (when (eq (buffer-local-value 'major-mode view-buffer)
+                'elph-infoview-view-mode)
+        (with-current-buffer view-buffer
+          (let ((pos (point-min)))
+            (while (setq pos (text-property-not-all pos (point-max) prop nil))
+              (let* ((other (get-text-property pos prop))
+                     (end (next-single-property-change pos prop nil
+                                                       (point-max)))
+                     (text (and (eq (plist-get other :buffer) buffer)
+                                (equal (elph-infoview-lean--module-key other)
+                                       key)
+                                (elph-infoview-lean--module-text
+                                 (cdr (memq other
+                                            (get-text-property
+                                             pos
+                                             'elph-infoview-lean-module-children)))
+                                 #'elph-infoview-lean--insert-module-children
+                                 other children))))
+                (setq pos (if (and text
+                                   (elph-infoview-replace-body-text pos end text))
+                              (+ pos (length text))
+                            end))))))))))
+
+(defun elph-infoview-lean-toggle-module (&optional event)
+  "Expand or collapse the module on the line of point in an info view.
+With a mouse EVENT, the module clicked on.  Expanding a module lists
+its own imports, or the modules that import it, depending on where it
+is listed, fetching them if needed; collapsing it hides them again.
+The source buffer remembers which modules are expanded."
+  (interactive (list last-nonmenu-event))
+  (when (mouse-event-p event)
+    (posn-set-point (event-end event)))
+  (pcase-let* ((`(,node ,beg . ,end)
+                (or (elph-infoview-lean--module-at)
+                    (user-error "No module here")))
+               (buffer (plist-get node :buffer))
+               (path (plist-get node :path))
+               (children-end (elph-infoview-lean--module-children-end
+                              node end)))
+    (cond
+     ((plist-get node :cycle)
+      (message "This module is already listed above, as one it is reached \
+through"))
+     (children-end
+      (when (elph-infoview-replace-body-text end children-end "")
+        (elph-infoview-lean--set-module-indicator beg end nil)
+        (elph-infoview-lean--module-set-expanded buffer path nil)))
+     (t
+      (elph-infoview-lean--module-set-expanded buffer path t)
+      (let ((text (elph-infoview-lean--module-text
+                   (get-text-property beg 'elph-infoview-lean-module-children)
+                   #'elph-infoview-lean--insert-module-children node)))
+        (if (elph-infoview-replace-body-text end end text)
+            (elph-infoview-lean--set-module-indicator beg end t)
+          (elph-infoview-lean--module-set-expanded buffer path nil)))))))
+
+(defun elph-infoview-lean-modules-show-more (&optional event)
+  "List the modules that the line \"… N more\" at point stands for.
+With a mouse EVENT, the line clicked on.  They are all listed, whatever
+`elph-infoview-lean-modules-limit'."
+  (interactive (list last-nonmenu-event))
+  (when (mouse-event-p event)
+    (posn-set-point (event-end event)))
+  (let* ((prop 'elph-infoview-lean-module-more)
+         (pos (if (and (not (get-text-property (point) prop))
+                       (> (point) (point-min))
+                       (get-text-property (1- (point)) prop))
+                  (1- (point))
+                (point)))
+         (more (or (get-text-property pos prop)
+                   (user-error "No more modules here")))
+         (beg (if (and (> pos (point-min))
+                       (eq more (get-text-property (1- pos) prop)))
+                  (previous-single-property-change pos prop nil (point-min))
+                pos))
+         (end (next-single-property-change pos prop nil (point-max))))
+    (pcase-let ((`(,buffer ,direction ,imports ,depth ,path) more))
+      (elph-infoview-replace-body-text
+       beg end
+       (let ((elph-infoview-lean-modules-limit nil))
+         (elph-infoview-lean--module-text
+          (get-text-property beg 'elph-infoview-lean-module-children)
+          #'elph-infoview-lean--insert-module-list
+          buffer direction imports depth path))))))
+
+;;;;; Keeping up
+
+(defvar-local elph-infoview-lean--modules-location nil
+  "In a view, the source buffer it was last located in.")
+
+(defun elph-infoview-lean--modules-relocated (view)
+  "Drop the cached hierarchy of VIEW's buffer if VIEW comes from another.
+Meant for `elph-infoview-relocate-functions'."
+  (when-let* ((buffer (elph-infoview--location-buffer view)))
+    (with-current-buffer (elph-infoview--view-buffer view)
+      (unless (eq buffer elph-infoview-lean--modules-location)
+        (setq elph-infoview-lean--modules-location buffer)
+        (elph-infoview-lean--modules-invalidate buffer)))))
+
+(add-hook 'elph-infoview-relocate-functions
+          #'elph-infoview-lean--modules-relocated)
+
+(defun elph-infoview-lean--modules-visibility (visible)
+  "Fetch the hierarchy of the following view's buffer again if VISIBLE.
+Meant for `elph-infoview-following-visibility-functions'."
+  (when-let* ((visible)
+              (view elph-infoview--following)
+              ((elph-infoview--live-p view))
+              (buffer (elph-infoview--location-buffer view)))
+    (elph-infoview-lean--modules-changed buffer)))
+
+(add-hook 'elph-infoview-following-visibility-functions
+          #'elph-infoview-lean--modules-visibility)
+
+(defun elph-infoview-lean--modules-refresh (view)
+  "Drop all that is cached about the hierarchy of VIEW's buffer.
+Meant for `elph-infoview-refresh-functions': the section is then
+rendered anew, and the children of expanded modules fetched again."
+  (when-let* ((buffer (elph-infoview--location-buffer view)))
+    (with-current-buffer buffer
+      (cl-incf elph-infoview-lean--modules-serial))
+    (elph-infoview-lean--modules-invalidate buffer t)))
+
+(add-hook 'elph-infoview-refresh-functions #'elph-infoview-lean--modules-refresh)
+
+(defun elph-infoview-lean--modules-saved ()
+  "Fetch the module hierarchy of every view's buffer again.
+Meant for the buffer-local `after-save-hook' of Lean buffers: saving a
+file can change which modules import which."
+  (cl-incf elph-infoview-lean--modules-epoch)
+  (let ((buffers nil))
+    (dolist (view (cons elph-infoview--following elph-infoview--pinned))
+      (when-let* (((elph-infoview--live-p view))
+                  (buffer (elph-infoview--location-buffer view)))
+        (cl-pushnew buffer buffers)))
+    (dolist (buffer buffers)
+      (elph-infoview-refresh-source buffer 'lean-modules))))
+
+(defconst elph-infoview-lean--header-command-regexp
+  (rx (or "module" "prelude"
+          (seq (? (or "public" "private") (+ blank))
+               (? "meta" (+ blank))
+               "import"))
+      symbol-end)
+  "Regexp matching the beginning of a command of a Lean module header.")
+
+(defun elph-infoview-lean--header-end ()
+  "Return the end of the module header of the current buffer.
+That is, of the last line of its `module', `prelude' and `import'
+commands, which only comments may precede, or the beginning of the
+buffer if there is none."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (let ((end (point)))
+        (forward-comment (buffer-size))
+        (while (looking-at elph-infoview-lean--header-command-regexp)
+          (end-of-line)
+          (setq end (point))
+          (forward-comment (buffer-size)))
+        end))))
+
+(defun elph-infoview-lean--modules-edited (beg &rest _)
+  "Have the hierarchy fetched again if the edit at BEG touches the header.
+Meant for both the buffer-local `before-change-functions' and
+`after-change-functions' of Lean buffers: the header before the change
+catches deletions of its last lines, the header after it insertions of
+new ones.  The hierarchy is fetched once Lean has processed the new
+header; see `elph-infoview-lean--modules-progress'."
+  (when (<= beg (elph-infoview-lean--header-end))
+    (setq elph-infoview-lean--modules-await t)))
+
+(defun elph-infoview-lean--modules-progress (buffer)
+  "Fetch the hierarchy of BUFFER again if Lean has processed its header.
+Meant for `elph-progress-functions'.  Only while the buffer awaits it:
+after its header was edited, or it was opened or restarted."
+  (with-current-buffer buffer
+    (when-let* ((elph-infoview-lean--modules-await)
+                (frontier (elph-progress-frontier))
+                ((or (> frontier (elph-infoview-lean--header-end))
+                     (= frontier (point-max)))))
+      (setq elph-infoview-lean--modules-await nil)
+      (elph-infoview-lean--modules-changed buffer))))
+
+(add-hook 'elph-progress-functions #'elph-infoview-lean--modules-progress)
+
+(defun elph-infoview-lean--modules-reset (buffer)
+  "Forget all that is cached about the module hierarchy of BUFFER.
+For a buffer that Lean is processing anew, as after a restart: the
+hierarchy is fetched again at the next request, and again once Lean
+has processed the header."
+  (when (buffer-live-p buffer)
+    (elph-infoview-lean--modules-invalidate buffer t)
+    (with-current-buffer buffer
+      (setq elph-infoview-lean--modules-await t))))
+
 ;;;; Sources
 
 (defun elph-infoview-lean-request (method)
@@ -1633,6 +2474,17 @@ METHOD takes the TextDocumentPositionParams of point as parameters."
    ;; The same documentation, say at another occurrence of a name, is
    ;; not rendered again.
    :key #'elph-infoview-lean--hover-key
+   :empty-policy 'hide)
+  (elph-infoview-define-source
+   'lean-modules
+   :title "Module hierarchy"
+   :order 50
+   :delay 0.1
+   :request #'elph-infoview-lean--request-modules
+   :render #'elph-infoview-lean--render-modules
+   ;; The same hierarchy, at another location or fetched again, is not
+   ;; rendered again: what is expanded stays so.
+   :key #'identity
    :empty-policy 'hide))
 
 (defun elph-infoview-lean--request-hover (done)
@@ -1714,7 +2566,10 @@ published diagnostics for BUFFER or finished processing it."
   "Query the views located in BUFFER anew, whose file was restarted.
 Meant for `elph-restart-file-functions', after the RPC sessions of
 BUFFER have been dropped: the new requests open new sessions with the
-server's new worker for the file."
+server's new worker for the file.  The module hierarchy is fetched
+again too, and once more when the new worker has processed the
+header."
+  (elph-infoview-lean--modules-reset buffer)
   (with-current-buffer buffer
     (elph-infoview-refresh-buffer)))
 
@@ -1869,19 +2724,30 @@ function; see `elph-infoview-lean--sync-hover-eldoc'."
 
 (defun elph-infoview-lean--managed ()
   "Set up this buffer when Eglot starts or stops managing it.
-Wrap Eglot's ElDoc hover function, which it adds afresh, and
-refresh the views."
+Wrap Eglot's ElDoc hover function, which it adds afresh, forget the
+module hierarchy, which may come from another server, and refresh the
+views."
   (elph-infoview-lean--sync-hover-eldoc)
+  (elph-infoview-lean--modules-reset (current-buffer))
   (when elph-infoview-mode
     (elph-infoview-refresh-buffer)))
 
 (defun elph-infoview-lean--mode-hook ()
-  "Set up a ELPH buffer when `elph-infoview-mode' is toggled."
+  "Set up a ELPH buffer when `elph-infoview-mode' is toggled.
+Besides ElDoc and Eglot, have saves and edits of the header keep the
+Module hierarchy section up to date."
   (when (derived-mode-p 'elph-mode)
     (elph-infoview-lean--toggle-eldoc)
     (if elph-infoview-mode
-        (add-hook 'eglot-managed-mode-hook #'elph-infoview-lean--managed 90 t)
-      (remove-hook 'eglot-managed-mode-hook #'elph-infoview-lean--managed t))))
+        (progn
+          (add-hook 'eglot-managed-mode-hook #'elph-infoview-lean--managed 90 t)
+          (add-hook 'after-save-hook #'elph-infoview-lean--modules-saved nil t)
+          (dolist (hook '(before-change-functions after-change-functions))
+            (add-hook hook #'elph-infoview-lean--modules-edited nil t)))
+      (remove-hook 'eglot-managed-mode-hook #'elph-infoview-lean--managed t)
+      (remove-hook 'after-save-hook #'elph-infoview-lean--modules-saved t)
+      (dolist (hook '(before-change-functions after-change-functions))
+        (remove-hook hook #'elph-infoview-lean--modules-edited t)))))
 
 (add-hook 'elph-infoview-mode-hook #'elph-infoview-lean--mode-hook)
 
