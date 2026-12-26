@@ -74,6 +74,7 @@ Configuration
 * Info view::
 * Elaboration progress: Elaboration progress (1). 
 * Restarting files::
+* Sandboxing the Lean server::
 * Input method::
 
 Highlighting
@@ -274,6 +275,7 @@ To automatically enable features (e.g. Eglot) when ELPH is started@comma{} custo
 * Info view::
 * Elaboration progress: Elaboration progress (1). 
 * Restarting files::
+* Sandboxing the Lean server::
 * Input method::
 @end menu
 
@@ -421,6 +423,41 @@ When a file that a buffer imports changes@comma{} the Lean server publishes the 
 
 The mode-line indicator is the variable @code{elph-restart-mode-line-string}@comma{} which ELPH adds to @code{mode-line-misc-info} next to the progress indicator@comma{} with the face @code{elph-restart-mode-line}.
 
+@node Sandboxing the Lean server
+@section Sandboxing the Lean server
+
+The Lean server runs code of your project: Lake's configuration@comma{} and the macros@comma{} elaborators and tactics of the files it elaborates and of their dependencies.  @code{elph-sandbox-mode} makes Eglot run the server of ELPH buffers in a sandbox@comma{} with @uref{https://github.com/travitch/quicksand.el, quicksand}@comma{} as eglot-trx's @code{eglot-trx-sandbox-mode} does for other servers: bubblewrap on Linux@comma{} @code{sandbox-exec} on macOS@.  quicksand is an optional dependency@comma{} needed only for this.
+
+@lisp
+(elph-sandbox-mode 1)
+@end lisp
+
+It covers whatever command @code{elph-eglot-contact} names@comma{} since all that ELPH starts is a Lean server@comma{} but not servers on remote machines.  The mode is for servers started from then on (@samp{M-x eglot-reconnect} restarts one); if the sandbox does not work@comma{} they do not start.  The server
+
+@itemize
+@item
+can read the project@comma{} but writes only its @samp{.lake} directory@comma{} where Lake puts what it builds@comma{} such as imports rebuilt when a file is restarted.  The sources of dependencies in @samp{.lake/packages} can only be read@comma{} but for their own @samp{.lake} directories@comma{} where Lake builds them; on macOS this is not enforced@comma{} and they can be written too.  What Lake builds there is still used outside of the sandbox@comma{} for instance by @samp{lake build}.
+@item
+has no network access.  It sees the dependencies and toolchains that you downloaded@comma{} but cannot download any: run @samp{lake update}@comma{} @samp{lake exe cache get} and the like yourself.  Lake cannot create a missing @samp{lake-manifest.json} in the sandbox either@comma{} and falls back to plain @samp{lean --server}@comma{} without the project's modules; there is a warning@comma{} and @samp{lake update} creates the file.
+@item
+sees nothing of your home directory but elan's (@samp{ELAN_HOME}@comma{} by default @samp{~/.elan}).  It has a home directory of its own for each project@comma{} in @code{quicksand-home-directory}@comma{} where Lake's caches go.
+@item
+only gets some environment variables: those of the locale@comma{} @samp{PATH}@comma{} and Lean's@comma{} Lake's and elan's@comma{} but no keys of Lake's caches.
+@end itemize
+
+The project is what @samp{project.el} says@comma{} as for Eglot itself: its root@comma{} and its external roots@comma{} which can only be read.  Without version control@comma{} tell @samp{project.el} about Lake's files@comma{} so that the project is not just the directory of the file that you visit:
+
+@lisp
+(setq project-vc-extra-root-markers '("lakefile.toml" "lakefile.lean"))
+@end lisp
+
+The sandbox profile is @code{elph-lean-server} (the option @code{elph-sandbox-profile}); @samp{M-x quicksand-describe-profile} shows what it allows and how your system enforces it.  Change it with @code{quicksand-profiles}@comma{} for instance to read a dependency elsewhere@comma{} such as one that @samp{lakefile.toml} requires by @samp{path}:
+
+@lisp
+(setq quicksand-profiles
+      '((elph-lean-server :read ("~/src/shared-lean-lib"))))
+@end lisp
+
 @node Input method
 @section Input method
 
@@ -438,6 +475,8 @@ ELPH requires Emacs version 31.1 or newer@comma{} built with tree-sitter support
 ELPH's LSP-based features (via Eglot) require Lean version 4 to be @uref{https://lean-lang.org/install/manual/, installed}.
 
 Optionally@comma{} if @uref{https://github.com/minad/cape, Cape} is installed@comma{} ELPH uses it to complete the abbreviations of its input method at point; see the @emph{Input method} section of the @emph{Configuration} chapter.  ELPH does not depend on Cape otherwise@comma{} and works the same without it.
+
+Optionally@comma{} if @uref{https://github.com/travitch/quicksand.el, quicksand} is installed@comma{} @code{elph-sandbox-mode} runs the Lean server in a sandbox; see the @emph{Sandboxing the Lean server} section of the @emph{Configuration} chapter.
 
 @menu
 * Installation from Sources::

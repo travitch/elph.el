@@ -241,6 +241,34 @@ When a file that a buffer imports changes, the Lean server publishes the informa
 
 The mode-line indicator is the variable ~elph-restart-mode-line-string~, which ELPH adds to ~mode-line-misc-info~ next to the progress indicator, with the face ~elph-restart-mode-line~.
 
+** Sandboxing the Lean server
+
+The Lean server runs code of your project: Lake's configuration, and the macros, elaborators and tactics of the files it elaborates and of their dependencies.  ~elph-sandbox-mode~ makes Eglot run the server of ELPH buffers in a sandbox, with [[https://github.com/travitch/quicksand.el][quicksand]], as eglot-trx's ~eglot-trx-sandbox-mode~ does for other servers: bubblewrap on Linux, ~sandbox-exec~ on macOS.  quicksand is an optional dependency, needed only for this.
+
+#+begin_src emacs-lisp
+(elph-sandbox-mode 1)
+#+end_src
+
+It covers whatever command ~elph-eglot-contact~ names, since all that ELPH starts is a Lean server, but not servers on remote machines.  The mode is for servers started from then on (=M-x eglot-reconnect= restarts one); if the sandbox does not work, they do not start.  The server
+
+- can read the project, but writes only its =.lake= directory, where Lake puts what it builds, such as imports rebuilt when a file is restarted.  The sources of dependencies in =.lake/packages= can only be read, but for their own =.lake= directories, where Lake builds them; on macOS this is not enforced, and they can be written too.  What Lake builds there is still used outside of the sandbox, for instance by =lake build=.
+- has no network access.  It sees the dependencies and toolchains that you downloaded, but cannot download any: run =lake update=, =lake exe cache get= and the like yourself.  Lake cannot create a missing =lake-manifest.json= in the sandbox either, and falls back to plain =lean --server=, without the project's modules; there is a warning, and =lake update= creates the file.
+- sees nothing of your home directory but elan's (=ELAN_HOME=, by default =~/.elan=).  It has a home directory of its own for each project, in ~quicksand-home-directory~, where Lake's caches go.
+- only gets some environment variables: those of the locale, =PATH=, and Lean's, Lake's and elan's, but no keys of Lake's caches.
+
+The project is what =project.el= says, as for Eglot itself: its root, and its external roots, which can only be read.  Without version control, tell =project.el= about Lake's files, so that the project is not just the directory of the file that you visit:
+
+#+begin_src emacs-lisp
+(setq project-vc-extra-root-markers '("lakefile.toml" "lakefile.lean"))
+#+end_src
+
+The sandbox profile is ~elph-lean-server~ (the option ~elph-sandbox-profile~); =M-x quicksand-describe-profile= shows what it allows and how your system enforces it.  Change it with ~quicksand-profiles~, for instance to read a dependency elsewhere, such as one that =lakefile.toml= requires by =path=:
+
+#+begin_src emacs-lisp
+(setq quicksand-profiles
+      '((elph-lean-server :read ("~/src/shared-lean-lib"))))
+#+end_src
+
 ** Input method
 
 ELPH's input method is called =ELPH= and built on Emacs' Quail.  ~elph-mode~ makes it the buffer's default input method and activates it.  Set ~elph-input-method-activate~ to =nil= to start with it off and turn it on with =C-\= when needed, or set ~elph-input-method~ to another input method, or to =nil= to leave input methods alone.  Elsewhere, e.g. in a comment buffer or the minibuffer, type =C-u C-\ ELPH RET=.
@@ -256,6 +284,8 @@ ELPH requires Emacs version 31.1 or newer, built with tree-sitter support, which
 ELPH's LSP-based features (via Eglot) require Lean version 4 to be [[https://lean-lang.org/install/manual/][installed]].
 
 Optionally, if [[https://github.com/minad/cape][Cape]] is installed, ELPH uses it to complete the abbreviations of its input method at point; see the /Input method/ section of the /Configuration/ chapter.  ELPH does not depend on Cape otherwise, and works the same without it.
+
+Optionally, if [[https://github.com/travitch/quicksand.el][quicksand]] is installed, ~elph-sandbox-mode~ runs the Lean server in a sandbox; see the /Sandboxing the Lean server/ section of the /Configuration/ chapter.
 
 ** Installation from Sources
 

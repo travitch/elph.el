@@ -29,4 +29,7 @@
 (development
  (depends-on "cape")
  (depends-on "consult")
- (depends-on "markdown-mode"))
+ (depends-on "markdown-mode")
+ ;; For `elph-sandbox'.  Not in an archive yet: built from its GitHub
+ ;; repository.
+ (depends-on "quicksand" :repo "travitch/quicksand.el" :fetcher 'github))
