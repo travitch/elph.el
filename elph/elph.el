@@ -1920,8 +1920,11 @@ it stops.  ElDoc keeps showing everything else."
                   ;; Doc comments are text all along, even where a
                   ;; function asks for the node at point of their
                   ;; Markdown parsers, as `forward-sentence' does.
-                  (markdown (text ""))
-                  (markdown-inline (text ""))))
+                  ;; They have no lists, but must say so: Emacs signals
+                  ;; an error if a thing is missing for the language of
+                  ;; the node, as in `treesit-show-paren-data'.
+                  (markdown (list ,regexp-unmatchable) (text ""))
+                  (markdown-inline (list ,regexp-unmatchable) (text ""))))
     ;; Imenu:
     (setq-local treesit-simple-imenu-settings
                 elph--imenu-settings)

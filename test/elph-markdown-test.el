@@ -150,4 +150,24 @@ Skip unless the Lean grammar is installed."
       (should (equal (elph-markdown-test-faces "emph")
                      '(font-lock-doc-face))))))
 
+;;;; Navigation
+
+(ert-deftest elph-markdown-test-show-paren ()
+  "`show-paren-mode' works all along doc comments, parentheses included."
+  (elph-markdown-test-with
+      "/-- Some (nested *emph*) and `code`. -/\ndef a := (1)\n"
+    (skip-unless (elph--doc-comment-markdown-p))
+    (goto-char (point-min))
+    (while (not (eobp))
+      ;; Must not signal, whichever parser the node at point is from.
+      (funcall show-paren-data-function)
+      (forward-char))
+    (goto-char (point-min))
+    (search-forward "(nested")
+    (goto-char (match-beginning 0))
+    (let ((open (point))
+          (close (save-excursion (search-forward ")") (point))))
+      (should (equal (take 4 (funcall show-paren-data-function))
+                     (list open (1+ open) (1- close) close))))))
+
 ;;; elph-markdown-test.el ends here
